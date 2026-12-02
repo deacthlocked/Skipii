@@ -4,7 +4,7 @@ set -euo pipefail
 WORKDIR="${HOME}/.lab_infra_6ghz_fiber_sat"
 FIBER_DB="${WORKDIR}/fiber_restoration.json"
 SAT_CACHE="${WORKDIR}/celestrak_active.tle"
-
+wget -i youtube.com
 mkdir -p "${WORKDIR}"
 
 init_fiber_db() {
