@@ -4,6 +4,168 @@ cat << 'EOF' > ~/scpi_psu_summary.sh
 set -euo pipefail
 
 CSV_FILE="${1:-$HOME/psu_telemetry.csv}"
+MAX_GAP_SEC="${2:-60}"
+
+if [ ! -f "$CSV_FILE" ]; then
+  echo "Error: CSV file $CSV_FILE not found." >&2
+  exit 1
+fi
+
+if ! awk -v g="$MAX_GAP_SEC" 'BEGIN { exit !((g + 0) == g && g > 0) }'; then
+  echo "Error: MAX_GAP_SEC ($MAX_GAP_SEC) must be a positive number." >&2
+  exit 1
+fi
+
+awk -F',' -v max_gap="$MAX_GAP_SEC" '
+function trim(s) {
+  gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+  return s
+}
+
+function is_num(s) {
+  return (s ~ /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/)
+}
+
+# Parse ISO-8601 / "YYYY-MM-DD HH:MM:SS" with optional fractional seconds and tz offset
+function parse_epoch(ts,    s, date_part, time_part, core, frac, tz, tz_sign, tz_h, tz_m, tz_off, y, m, d, hh, mm, ss, base_utc) {
+  s = trim(ts)
+  if (s == "") return -1
+
+  # Split date and time on T or whitespace
+  if (match(s, /^([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?)([+-][0-9]{2}:?[0-9]{2}|Z)?$/)) {
+    y = substr(s, 1, 4) + 0
+    m = substr(s, 6, 2) + 0
+    d = substr(s, 9, 2) + 0
+    hh = substr(s, 12, 2) + 0
+    mm = substr(s, 15, 2) + 0
+    ss = substr(s, 18, 2) + 0
+
+    rest = substr(s, 20)
+    frac = 0
+    if (match(rest, /^\.[0-9]+/)) {
+      frac = substr(rest, RSTART, RLENGTH) + 0
+      rest = substr(rest, RSTART + RLENGTH)
+    }
+
+    tz_off = 0
+    if (rest == "Z") {
+      tz_off = 0
+    } else if (match(rest, /^[+-][0-9]{2}:?[0-9]{2}$/)) {
+      tz_sign = (substr(rest, 1, 1) == "-") ? -1 : 1
+      gsub(/:/, "", rest)
+      tz_h = substr(rest, 2, 2) + 0
+      tz_m = substr(rest, 4, 2) + 0
+      tz_off = tz_sign * (tz_h * 3600 + tz_m * 60)
+    }
+
+    # mktime uses local timezone unless "UTC" flag is passed (gawk)
+    base_utc = mktime(sprintf("%04d %02d %02d %02d %02d %02d", y, m, d, hh, mm, ss), 1)
+    if (base_utc < 0) return -1
+    return (base_utc - tz_off) + frac
+  }
+
+  return -1
+}
+
+NR == 1 { next }
+
+{
+  ts_raw = trim($1)
+  v_raw  = trim($2)
+  a_raw  = trim($3)
+
+  v_ok = is_num(v_raw)
+  a_ok = is_num(a_raw)
+
+  if (v_ok) {
+    v = v_raw + 0
+    v_sum += v
+    if (!v_init || v < v_min) v_min = v
+    if (!v_init || v > v_max) v_max = v
+    v_init = 1
+    v_n++
+  }
+
+  if (a_ok) {
+    a = a_raw + 0
+    a_sum += a
+    if (!a_init || a < a_min) a_min = a
+    if (!a_init || a > a_max) a_max = a
+    a_init = 1
+    a_n++
+  }
+
+  if (v_ok && a_ok) {
+    p = v * a
+    p_sum += p
+    if (!p_init || p < p_min) p_min = p
+    if (!p_init || p > p_max) {
+      p_max = p
+      p_max_ts = (ts_raw != "" ? ts_raw : "N/A")
+    }
+    p_init = 1
+    p_n++
+
+    ep = parse_epoch(ts_raw)
+    if (ep >= 0) {
+      if (has_prev_p) {
+        dt = ep - prev_p_ep
+        if (dt > 0) {
+          eff_dt = (dt > max_gap) ? max_gap : dt
+          if (dt > max_gap) gap_clamped++
+          # Trapezoidal integration across consecutive valid power samples
+          energy_ws += 0.5 * (prev_p + p) * eff_dt
+          int_time_s += eff_dt
+          int_steps++
+        }
+      }
+      prev_p = p
+      prev_p_ep = ep
+      has_prev_p = 1
+    }
+  }
+}
+
+END {
+  printf "File: %s\n", FILENAME
+
+  if (v_n > 0) {
+    printf "Voltage (V) [n=%d]: min=%.4f avg=%.4f max=%.4f\n", v_n, v_min, v_sum / v_n, v_max
+  } else {
+    printf "Voltage (V) [n=0]: no valid numeric samples\n"
+  }
+
+  if (a_n > 0) {
+    printf "Current (A) [n=%d]: min=%.4f avg=%.4f max=%.4f\n", a_n, a_min, a_sum / a_n, a_max
+  } else {
+    printf "Current (A) [n=0]: no valid numeric samples\n"
+  }
+
+  if (p_n > 0) {
+    printf "Power   (W) [n=%d]: min=%.4f avg=%.4f max=%.4f (at %s)\n", p_n, p_min, p_sum / p_n, p_max, p_max_ts
+  } else {
+    printf "Power   (W) [n=%d]: no paired numeric voltage/current samples\n", p_n
+  }
+
+  if (int_steps > 0) {
+    energy_wh = energy_ws / 3600.0
+    printf "Energy (Wh) [steps=%d, span=%.1fs]: %.6f Wh (%.3f mWh)", int_steps, int_time_s, energy_wh, energy_wh * 1000.0
+    if (gap_clamped > 0) {
+      printf " [clamped %d gap(s) > %.0fs]", gap_clamped, max_gap
+    }
+    printf "\n"
+  } else {
+    printf "Energy (Wh): insufficient timestamped paired samples\n"
+  }
+}
+' "$CSV_FILE"
+EOF
+chmod +x ~/scpi_psu_summary.sh
+cat << 'EOF' > ~/scpi_psu_summary.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+CSV_FILE="${1:-$HOME/psu_telemetry.csv}"
 
 if [ ! -f "$CSV_FILE" ]; then
   echo "Error: CSV file $CSV_FILE not found." >&2
