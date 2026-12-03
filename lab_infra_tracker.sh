@@ -1,4 +1,45 @@
 #!/usr/bin/env bash
+cat << 'EOF' > ~/watch_kali_bg.sh
+#!/data/data/com.termux/files/usr/bin/env bash
+set -u
+
+LOG_FILE="$HOME/kali-bg.log"
+TAG="Totalplay-94B4"
+INTERVAL=30
+
+while true; do
+  MATCHES="$(ps aux | grep -E "[p]root|[k]ali" || true)"
+
+  if [ -n "$MATCHES" ]; then
+    {
+      echo "=== $(date '+%Y-%m-%d %H:%M:%S') | $TAG | status=active ==="
+      printf '%s\n' "$MATCHES"
+    } >> "$LOG_FILE"
+  else
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') | $TAG | status=idle ===" >> "$LOG_FILE"
+  fi
+
+  sleep "$INTERVAL"
+done
+EOF
+chmod +x ~/watch_kali_bg.sh
+
+if pgrep -f "[w]atch_kali_bg.sh" >/dev/null 2>&1; then
+  echo "Stopping existing watch_kali_bg.sh..."
+  pkill -f "[w]atch_kali_bg.sh"
+fi
+
+termux-wake-unlock
+
+if pgrep -f "[w]atch_kali_bg.sh" >/dev/null 2>&1; then
+  echo "Still running"
+else
+  echo "Stopped"
+fi
+
+uname -a
+termux-wake-lock
+nohup ~/watch_kali_bg.sh >/dev/null 2>&1 &
 set -euo pipefail
 cat << 'EOF' > ~/udp_bench.c
 #define _POSIX_C_SOURCE 200809L
