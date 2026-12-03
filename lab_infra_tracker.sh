@@ -250,4 +250,101 @@ done
 EOF
 chmod +x ~/wifi-6ghz-diag.sh
 ~/wifi-6ghz-diag.sh
+cat << 'EOF' > ~/udp_link_probe.c
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <openssl/hmac.h>
+#include <openssl/crypto.h>
+
+#define BUF_SIZE 1400
+
+static void make_tag(const uint8_t *key, size_t key_len,
+                     const uint8_t *payload, size_t payload_len,
+                     uint8_t out[32]) {
+    unsigned int len = 0;
+    HMAC(EVP_sha256(), key, (int)key_len, payload, payload_len, out, &len);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 4) {
+        fprintf(stderr, "Usage: %s <server|client> <ip> <port> [key]\n", argv[0]);
+        return 1;
+    }
+
+    int is_server = (strcmp(argv[1], "server") == 0);
+    const char *ip = argv[2];
+    uint16_t port = (uint16_t)atoi(argv[3]);
+    const char *key_str = (argc >= 5) ? argv[4] : "lab-link-key";
+
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        perror("socket");
+        return 1;
+    }
+
+    int buf_bytes = 2 * 1024 * 1024;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf_bytes, sizeof(buf_bytes));
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buf_bytes, sizeof(buf_bytes));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+
+    if (is_server) {
+        addr.sin_addr.s_addr = INADDR_ANY;
+        if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+            perror("bind");
+            close(fd);
+            return 1;
+        }
+        printf("UDP server listening on :%u\n", port);
+
+        uint8_t pkt[32 + BUF_SIZE];
+        for (;;) {
+            struct sockaddr_in peer;
+            socklen_t plen = sizeof(peer);
+            ssize_t n = recvfrom(fd, pkt, sizeof(pkt), 0, (struct sockaddr *)&peer, &plen);
+            if (n <= 32) continue;
+
+            size_t payload_len = (size_t)n - 32;
+            uint8_t calc_tag[32];
+            make_tag((const uint8_t *)key_str, strlen(key_str),
+                     pkt + 32, payload_len, calc_tag);
+
+            if (CRYPTO_memcmp(pkt, calc_tag, 32) == 0) {
+                printf("Valid frame (%zu bytes) from %s:%u\n",
+                       payload_len, inet_ntoa(peer.sin_addr), ntohs(peer.sin_port));
+            } else {
+                fprintf(stderr, "Invalid HMAC tag dropped\n");
+            }
+        }
+    } else {
+        if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
+            fprintf(stderr, "Invalid IPv4 address\n");
+            close(fd);
+            return 1;
+        }
+        const char *msg = "UDP_PROBE_FRAME_6GHZ_LAB";
+        uint8_t pkt[32 + BUF_SIZE];
+        size_t mlen = strlen(msg);
+        make_tag((const uint8_t *)key_str, strlen(key_str),
+                 (const uint8_t *)msg, mlen, pkt);
+        memcpy(pkt + 32, msg, mlen);
+
+        ssize_t sent = sendto(fd, pkt, 32 + mlen, 0,
+                              (struct sockaddr *)&addr, sizeof(addr));
+        printf("Sent %zd bytes UDP probe\n", sent);
+    }
+
+    close(fd);
+    return 0;
+}
+EOF
+gcc -std=c11 -O2 ~/udp_link_probe.c -o ~/udp_link_probe -lcrypto
 
