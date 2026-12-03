@@ -209,3 +209,45 @@ qemu-system-x86_64 \
   -vnc 127.0.0.1:1
 EOF
 chmod +x ~/boot_x86_64.sh
+cat << 'EOF' > ~/wifi-6ghz-diag.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "PQQTaAzH42"
+echo "=== 6 GHz Link & Low-Level Socket Diagnostics ==="
+date -u +"%Y-%m-%dT%H:%M:%SZ"
+
+echo "--- System & Kernel ---"
+uname -a
+
+echo "--- Network Interfaces & IP Addresses ---"
+ip -br addr
+ip -6 route show
+
+echo "--- Socket & TCP State Summary ---"
+ss -s 2>/dev/null || cat /proc/net/tcp
+
+echo "--- Wi-Fi / Wireless Sysfs & Driver Info ---"
+for iface in /sys/class/net/*; do
+    name="$(basename "$iface")"
+    [ "$name" = "lo" ] && continue
+    echo "Interface: $name"
+    [ -r "$iface/operstate" ] && echo "  operstate: $(cat "$iface/operstate")"
+    [ -r "$iface/mtu" ] && echo "  mtu: $(cat "$iface/mtu")"
+    [ -r "$iface/address" ] && echo "  mac: $(cat "$iface/address")"
+    [ -d "$iface/wireless" ] && echo "  wireless: present"
+done
+
+if [ -r /proc/net/wireless ]; then
+    echo "--- /proc/net/wireless ---"
+    cat /proc/net/wireless
+fi
+
+echo "--- TCP Socket Buffer Limits (rmem / wmem) ---"
+for p in /proc/sys/net/core/rmem_max /proc/sys/net/core/wmem_max /proc/sys/net/ipv4/tcp_rmem /proc/sys/net/ipv4/tcp_wmem; do
+    [ -r "$p" ] && echo "  $p: $(cat "$p")"
+done
+EOF
+chmod +x ~/wifi-6ghz-diag.sh
+~/wifi-6ghz-diag.sh
+
