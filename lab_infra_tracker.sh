@@ -29,6 +29,7 @@ init_fiber_db() {
   }
 ]
 EOF
+ps -fp 20072
   fi
 }
 
