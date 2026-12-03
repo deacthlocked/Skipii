@@ -722,4 +722,39 @@ int main(int argc, char **argv) {
 }
 EOF
 gcc -std=c11 -O2 ~/udp_link_probe.c -o ~/udp_link_probe -lcrypto
+cat << 'EOF' > ~/setup_lab_env.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Calculos numericos solicitados
+c=$((4 * 8))
+B=$((90 * 90))
+b_val="${1:-1}"
+x=$((B * b_val * b_val))
+
+echo "=== Calculos ==="
+echo "c = $c"
+echo "B = $B"
+echo "x (con b=$b_val) = $x"
+
+mkdir -p ~/lab_workspace
+cd ~/lab_workspace
+
+if command -v apt-get >/dev/null 2>&1; then
+    echo "=== Instalando paquetes base (Debian / Kali) ==="
+    sudo apt-get update
+    sudo apt-get install -y --no-install-recommends \
+        build-essential \
+        default-jdk \
+        iproute2 \
+        curl \
+        openssl
+else
+    echo "Gestor apt-get no detectado; instala build-essential, JDK y openssl segun tu sistema."
+fi
+
+echo "=== Entorno listo en ~/lab_workspace ==="
+EOF
+chmod +x ~/setup_lab_env.sh
+~/setup_lab_env.sh
 
