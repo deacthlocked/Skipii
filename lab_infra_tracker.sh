@@ -1,16 +1,127 @@
 #!/usr/bin/env bash
-cat << 'EOF' > ~/roaming_escalate.sh
+cat << 'EOF' > ~/em_sonify_mcp.sh
 #!/usr/bin/env bash
 set -euo pipefail
 
-ACTION="status"
-TARGET_ROAMING=""
+BSSID="${BSSID:-00:00:00:00:00:00}"
+ESSID="${ESSID:-UNKNOWN_ESSID}"
+RSSI_DBM="${RSSI_DBM:--65}"
+OUT_WAV="${OUT_WAV:-/tmp/em_spectrum_scan.wav}"
+PLAY_AUDIO=0
+EMIT_MCP=0
 
 usage() {
   cat <<USAGE
 Usage: $(basename "$0") [options]
 
 Options:
+  --bssid <MAC>     Target AP BSSID to sonify (default: $BSSID)
+  --essid <NAME>    Target network ESSID label (default: $ESSID)
+  --rssi <dBm>      Signal strength in dBm, e.g. -30 to -95 (default: $RSSI_DBM)
+  --out <path.wav>  Output WAV path (default: $OUT_WAV)
+  --play            Play generated audio via terminal audio player if available
+  --mcp-json        Emit MCP tool audio content JSON (base64 + mimeType)
+  -h, --help        Show this help message
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --bssid) BSSID="${2:-}"; shift 2 ;;
+    --essid) ESSID="${2:-}"; shift 2 ;;
+    --rssi) RSSI_DBM="${2:-}"; shift 2 ;;
+    --out) OUT_WAV="${2:-}"; shift 2 ;;
+    --play) PLAY_AUDIO=1; shift ;;
+    --mcp-json) EMIT_MCP=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "[!] Unknown option: $1" >&2; usage; exit 1 ;;
+  esac
+done
+
+have_cmd() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+# Derive deterministic frequency (220 Hz - 1320 Hz) from BSSID bytes + RSSI
+hex_seed="$(printf '\%s' "$BSSID" | tr -d ':' | cut -c1-6)"
+seed_dec=$(( 16#${hex_seed:-1A2B3C} ))
+clamped_rssi="$RSSI_DBM"
+(( clamped_rssi > -20 )) && clamped_rssi=-20
+(( clamped_rssi < -100 )) && clamped_rssi=-100
+strength_norm=$(( clamped_rssi + 100 )) # 0..80
+base_freq=$(( 220 + (seed_dec % 600) + (strength_norm * 5) ))
+
+generate_wav() {
+  if have_cmd python3; then
+    python3 - "$OUT_WAV" "$base_freq" "$strength_norm" <<'PY'
+import math, struct, sys, wave
+
+out_path = sys.argv[1]
+freq = float(sys.argv[2])
+norm = max(0.05, min(1.0, float(sys.argv[3]) / 80.0))
+sample_rate = 16000
+duration_sec = 1.2
+n_samples = int(sample_rate * duration_sec)
+
+with wave.open(out_path, "w") as wf:
+    wf.setnchannels(1)
+    wf.setsampwidth(2)
+    wf.setframerate(sample_rate)
+    frames = bytearray()
+    for i in range(n_samples):
+        t = i / sample_rate
+        # FM/AM sonification envelope scaled by normalized RSSI
+        mod = 6.0 + norm * 24.0
+        inst_freq = freq + (40.0 * norm) * math.sin(2.0 * math.pi * mod * t)
+        env = min(1.0, i / 400.0) * min(1.0, (n_samples - i) / 400.0)
+        sample = env * (0.25 * norm) * math.sin(2.0 * math.pi * inst_freq * t)
+        frames.extend(struct.pack("<h", int(max(-32767, min(32767, sample * 32767)))))
+    wf.writeframes(frames)
+PY
+    echo "[+] Generated WAV sonification: $OUT_WAV (freq=${base_freq}Hz, rssi=${RSSI_DBM}dBm, bssid=$BSSID, essid=$ESSID)"
+  else
+    echo "[!] python3 required to synthesize WAV without external audio generators." >&2
+    exit 1
+  fi
+}
+
+play_wav() {
+  if have_cmd ffplay; then
+    ffplay -nodisp -autoexit -loglevel quiet "$OUT_WAV"
+  elif have_cmd aplay; then
+    aplay -q "$OUT_WAV"
+  elif have_cmd play; then
+    play -q "$OUT_WAV"
+  elif have_cmd termux-media-player; then
+    termux-media-player play "$OUT_WAV"
+  else
+    echo "[!] No terminal audio player found (ffplay/aplay/play/termux-media-player). File saved at: $OUT_WAV" >&2
+  fi
+}
+
+emit_mcp_audio() {
+  if have_cmd base64; then
+    local b64
+    b64="$(base64 -w 0 "$OUT_WAV" 2>/dev/null \vert{}\vert{} base64 "$OUT_WAV" | tr -d '\n')"
+    cat <<JSON
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "RF Sonification | ESSID=${Totalplay-94B4-5G} | BSSID}
+
+cat << 'EOF' > ~/roaming_escalate.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+ACTION="status"
+TARGET_ROAMING="Alexa"
+
+usage() {
+  cat <<USAGE
+Usage: $(basename "$0") [options]
+
+Options: null
   --status               Inspect current privilege & roaming state (default)
   --escalate             Verify/request root privilege elevation (su / sudo)
   --set-roaming <on|off> Toggle Android data_roaming setting (requires root/ADB shell)
