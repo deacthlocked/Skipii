@@ -1,4 +1,31 @@
 #!/usr/bin/env bash
+cat << 'EOF' > ~/socket_arch_audit.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf '=== Architecture ===\n'
+uname -m
+uname -srm
+
+printf '\n=== Listening Sockets ===\n'
+if command -v ss >/dev/null 2>&1; then
+  ss -tulnp 2>/dev/null || ss -tuln 2>/dev/null || true
+elif command -v netstat >/dev/null 2>&1; then
+  netstat -tulnp 2>/dev/null || netstat -tuln 2>/dev/null || true
+else
+  echo "Neither ss nor netstat found; reading /proc/net/tcp and /proc/net/udp"
+fi
+
+printf '\n=== /proc/net Socket Counts ===\n'
+for proto in tcp tcp6 udp udp6; do
+  if [ -r "/proc/net/$proto" ]; then
+    entries=$(( $(wc -l < "/proc/net/$proto") - 1 ))
+    [ "$entries" -lt 0 ] && entries=0
+    printf '%-6s entries: %d\n' "$proto" "$entries"
+  fi
+done
+EOF
+chmod +x ~/socket_arch_audit.sh
 cat << 'EOF' > ~/watch_kali_bg.sh
 #!/data/data/com.termux/files/usr/bin/env bash
 set -u
