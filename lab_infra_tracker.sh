@@ -1,6 +1,381 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cat << 'EOF' > ~/udp_bench.c
+#define _POSIX_C_SOURCE 200809L
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <inttypes.h>
+#include <string.h>
+#include <unistd.h>
+#include <errno.h>
+#include <time.h>
+#include <math.h>
+#include <signal.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
 
+#define MIN_PAYLOAD 24
+#define MAX_PAYLOAD 65507
+
+typedef struct __attribute__((packed)) {
+    uint64_t seq;
+    uint64_t send_ns;
+    uint32_t payload_len;
+    uint32_t magic;
+} udp_probe_hdr_t;
+
+#define PROBE_MAGIC 0x55445042U /* "UDPB" */
+
+static volatile sig_atomic_t g_stop = 0;
+
+static void handle_sigint(int sig) {
+    (void)sig;
+    g_stop = 1;
+}
+
+static uint64_t now_ns(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+static void sleep_until_ns(uint64_t target_ns) {
+    for (;;) {
+        uint64_t cur = now_ns();
+        if (cur >= target_ns || g_stop) break;
+        uint64_t diff = target_ns - cur;
+        struct timespec req;
+        req.tv_sec = (time_t)(diff / 1000000000ULL);
+        req.tv_nsec = (long)(diff % 1000000000ULL);
+        nanosleep(&req, NULL);
+    }
+}
+
+static int run_server(uint16_t port) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        perror("socket");
+        return 1;
+    }
+
+    int rcvbuf = 4 * 1024 * 1024;
+    int sndbuf = 4 * 1024 * 1024;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_port = htons(port);
+
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        perror("bind");
+        close(fd);
+        return 1;
+    }
+
+    printf("UDP echo server listening on port %u (Ctrl+C to stop)\n", port);
+
+    uint8_t *buf = malloc(MAX_PAYLOAD);
+    if (!buf) {
+        perror("malloc");
+        close(fd);
+        return 1;
+    }
+
+    uint64_t echoed = 0;
+    while (!g_stop) {
+        struct sockaddr_in peer;
+        socklen_t plen = sizeof(peer);
+        ssize_t n = recvfrom(fd, buf, MAX_PAYLOAD, 0, (struct sockaddr *)&peer, &plen);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            perror("recvfrom");
+            break;
+        }
+        if ((size_t)n >= sizeof(udp_probe_hdr_t)) {
+            udp_probe_hdr_t hdr;
+            memcpy(&hdr, buf, sizeof(hdr));
+            if (hdr.magic == PROBE_MAGIC) {
+                ssize_t sent = sendto(fd, buf, (size_t)n, 0,
+                                      (struct sockaddr *)&peer, plen);
+                if (sent > 0) echoed++;
+            }
+        }
+    }
+
+    printf("\nServer stopped. Total probes echoed: %" PRIu64 "\n", echoed);
+    free(buf);
+    close(fd);
+    return 0;
+}
+
+static int run_client(const char *ip, uint16_t port, size_t pkt_size,
+                      double rate_mbps, double duration_sec) {
+    if (pkt_size < MIN_PAYLOAD) pkt_size = MIN_PAYLOAD;
+    if (pkt_size > MAX_PAYLOAD) pkt_size = MAX_PAYLOAD;
+    if (rate_mbps <= 0.0) rate_mbps = 10.0;
+    if (duration_sec <= 0.0) duration_sec = 5.0;
+
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        perror("socket");
+        return 1;
+    }
+
+    int buf_bytes = 4 * 1024 * 1024;
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buf_bytes, sizeof(buf_bytes));
+    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buf_bytes, sizeof(buf_bytes));
+
+    struct timeval tv;
+    tv.tv_sec = 0;
+    tv.tv_usec = 2000; /* 2 ms non-blocking-like poll timeout for echo drain */
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMO, &tv, sizeof(tv));
+
+    struct sockaddr_in srv;
+    memset(&srv, 0, sizeof(srv));
+    srv.sin_family = AF_INET;
+    srv.sin_port = htons(port);
+    if (inet_pton(AF_INET, ip, &srv.sin_addr) != 1) {
+        fprintf(stderr, "Invalid IPv4 address: %s\n", ip);
+        close(fd);
+        return 1;
+    }
+
+    uint8_t *tx_buf = malloc(pkt_size);
+    uint8_t *rx_buf = malloc(MAX_PAYLOAD);
+    if (!tx_buf || !rx_buf) {
+        perror("malloc");
+        free(tx_buf);
+        free(rx_buf);
+        close(fd);
+        return 1;
+    }
+    memset(tx_buf, 0x5A, pkt_size);
+
+    /* Bits per second target -> bytes/sec -> interval in ns per packet */
+    double bytes_per_sec = (rate_mbps * 1e6) / 8.0;
+    double interval_ns_d = ((double)pkt_size / bytes_per_sec) * 1e9;
+    uint64_t interval_ns = (interval_ns_d < 1.0) ? 1ULL : (uint64_t)interval_ns_d;
+
+    uint64_t start_ns = now_ns();
+    uint64_t end_ns = start_ns + (uint64_t)(duration_sec * 1e9);
+    uint64_t next_send_ns = start_ns;
+
+    uint64_t sent_pkts = 0;
+    uint64_t echoed_pkts = 0;
+    uint64_t highest_seq_seen = 0;
+    uint64_t out_of_order = 0;
+    uint64_t acked_bytes = 0;
+
+    double rtt_min_ms = 1e9, rtt_max_ms = 0.0, rtt_sum_ms = 0.0;
+    double prev_rtt_ms = -1.0;
+    double jitter_rfc_ms = 0.0;
+    double jitter_m2 = 0.0;
+    double jitter_mean_diff = 0.0;
+    uint64_t jitter_samples = 0;
+
+    printf("Target: %s:%u | Payload: %zu B | Rate: %.2f Mbps | Duration: %.2f s\n",
+           ip, port, pkt_size, rate_mbps, duration_sec);
+
+    while (!g_stop && now_ns() < end_ns) {
+        uint64_t cur_ns = now_ns();
+        if (cur_ns < next_send_ns) {
+            sleep_until_ns(next_send_ns);
+        }
+        if (g_stop || now_ns() >= end_ns) break;
+
+        uint64_t tx_ts = now_ns();
+        udp_probe_hdr_t hdr;
+        hdr.seq = sent_pkts + 1;
+        hdr.send_ns = tx_ts;
+        hdr.payload_len = (uint32_t)pkt_size;
+        hdr.magic = PROBE_MAGIC;
+        memcpy(tx_buf, &hdr, sizeof(hdr));
+
+        ssize_t s = sendto(fd, tx_buf, pkt_size, 0,
+                           (struct sockaddr *)&srv, sizeof(srv));
+        if (s > 0) {
+            sent_pkts++;
+        }
+        next_send_ns += interval_ns;
+
+        /* Drain available echoes without blocking pacing */
+        for (;;) {
+            ssize_t r = recvfrom(fd, rx_buf, MAX_PAYLOAD, 0, NULL, NULL);
+            if (r < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
+                perror("recvfrom");
+                break;
+            }
+            if ((size_t)r < sizeof(udp_probe_hdr_t)) continue;
+
+            uint64_t rx_ts = now_ns();
+            udp_probe_hdr_t rhdr;
+            memcpy(&rhdr, rx_buf, sizeof(rhdr));
+            if (rhdr.magic != PROBE_MAGIC || rhdr.seq == 0 || rhdr.seq > sent_pkts) {
+                continue;
+            }
+
+            echoed_pkts++;
+            acked_bytes += (uint64_t)r;
+
+            if (rhdr.seq > highest_seq_seen) {
+                highest_seq_seen = rhdr.seq;
+            } else {
+                out_of_order++;
+            }
+
+            double rtt_ms = (double)(rx_ts - rhdr.send_ns) / 1e6;
+            if (rtt_ms < rtt_min_ms) rtt_min_ms = rtt_ms;
+            if (rtt_ms > rtt_max_ms) rtt_max_ms = rtt_ms;
+            rtt_sum_ms += rtt_ms;
+
+            if (prev_rtt_ms >= 0.0) {
+                double d = fabs(rtt_ms - prev_rtt_ms);
+                /* RFC 3550 exponential smoothing: J = J + (|D| - J)/16 */
+                jitter_rfc_ms += (d - jitter_rfc_ms) / 16.0;
+
+                /* Running mean & stddev of |RTT_i - RTT_{i-1}| */
+                jitter_samples++;
+                double delta = d - jitter_mean_diff;
+                jitter_mean_diff += delta / (double)jitter_samples;
+                double delta2 = d - jitter_mean_diff;
+                jitter_m2 += delta * delta2;
+            }
+            prev_rtt_ms = rtt_ms;
+        }
+    }
+
+    /* Brief grace window to collect late echoes */
+    uint64_t drain_deadline = now_ns() + 200000000ULL; /* 200 ms */
+    while (now_ns() < drain_deadline) {
+        ssize_t r = recvfrom(fd, rx_buf, MAX_PAYLOAD, 0, NULL, NULL);
+        if (r < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) continue;
+            break;
+        }
+        if ((size_t)r < sizeof(udp_probe_hdr_t)) continue;
+        uint64_t rx_ts = now_ns();
+        udp_probe_hdr_t rhdr;
+        memcpy(&rhdr, rx_buf, sizeof(rhdr));
+        if (rhdr.magic == PROBE_MAGIC && rhdr.seq > 0 && rhdr.seq <= sent_pkts) {
+            echoed_pkts++;
+            acked_bytes += (uint64_t)r;
+            double rtt_ms = (double)(rx_ts - rhdr.send_ns) / 1e6;
+            if (rtt_ms < rtt_min_ms) rtt_min_ms = rtt_ms;
+            if (rtt_ms > rtt_max_ms) rtt_max_ms = rtt_ms;
+            rtt_sum_ms += rtt_ms;
+            if (prev_rtt_ms >= 0.0) {
+                double d = fabs(rtt_ms - prev_rtt_ms);
+                jitter_rfc_ms += (d - jitter_rfc_ms) / 16.0;
+            }
+            prev_rtt_ms = rtt_ms;
+        }
+    }
+
+    uint64_t elapsed_ns = now_ns() - start_ns;
+    double elapsed_s = (elapsed_ns > 0) ? ((double)elapsed_ns / 1e9) : 1e-9;
+
+    uint64_t total_tx_bytes = sent_pkts * (uint64_t)pkt_size;
+    double tx_mbps = ((double)total_tx_bytes * 8.0) / elapsed_s / 1e6;
+    double echo_mbps = ((double)acked_bytes * 8.0) / elapsed_s / 1e6;
+
+    uint64_t lost_pkts = (sent_pkts >= echoed_pkts) ? (sent_pkts - echoed_pkts) : 0;
+    double loss_pct = (sent_pkts > 0)
+                          ? ((double)lost_pkts / (double)sent_pkts) * 100.0
+                          : 0.0;
+
+    double rtt_avg_ms = (echoed_pkts > 0) ? (rtt_sum_ms / (double)echoed_pkts) : 0.0;
+    double jitter_std_ms = (jitter_samples > 1)
+                               ? sqrt(jitter_m2 / (double)(jitter_samples - 1))
+                               : 0.0;
+
+    printf("\n=== UDP Benchmark Results ===\n");
+    printf("Elapsed time       : %.3f s\n", elapsed_s);
+    printf("Packets sent       : %" PRIu64 "\n", sent_pkts);
+    printf("Packets echoed     : %" PRIu64 "\n", echoed_pkts);
+    printf("Packets lost/unack : %" PRIu64 " (%.3f%%)\n", lost_pkts, loss_pct);
+    printf("Out-of-order       : %" PRIu64 "\n", out_of_order);
+    printf("Sustained TX rate  : %.2f Mbps (%.2f MB/s)\n",
+           tx_mbps, ((double)total_tx_bytes / elapsed_s) / 1e6);
+    printf("Sustained Echo rate: %.2f Mbps (%.2f MB/s)\n",
+           echo_mbps, ((double)acked_bytes / elapsed_s) / 1e6);
+    if (echoed_pkts > 0) {
+        printf("RTT min/avg/max    : %.3f / %.3f / %.3f ms\n",
+               rtt_min_ms, rtt_avg_ms, rtt_max_ms);
+        printf("RTT jitter (RFC3550): %.3f ms\n", jitter_rfc_ms);
+        printf("RTT |d| mean/stddev: %.3f / %.3f ms\n",
+               jitter_mean_diff, jitter_std_ms);
+    } else {
+        printf("RTT / jitter       : no echo responses received\n");
+    }
+
+    free(tx_buf);
+    free(rx_buf);
+    close(fd);
+    return 0;
+}
+
+static void usage(const char *prog) {
+    fprintf(stderr,
+            "Usage:\n"
+            "  %s server -p <port>\n"
+            "  %s client -h <server_ip> -p <port> [-s <payload_bytes>] [-r <rate_mbps>] [-d <seconds>]\n",
+            prog, prog);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 2) {
+        usage(argv[0]);
+        return 1;
+    }
+
+    signal(SIGINT, handle_sigint);
+    signal(SIGTERM, handle_sigint);
+
+    int is_server = 0, is_client = 0;
+    if (strcmp(argv[1], "server") == 0) {
+        is_server = 1;
+    } else if (strcmp(argv[1], "client") == 0) {
+        is_client = 1;
+    } else {
+        usage(argv[0]);
+        return 1;
+    }
+
+    const char *ip = "127.0.0.1";
+    uint16_t port = 9500;
+    size_t pkt_size = 1200;
+    double rate_mbps = 50.0;
+    double duration_sec = 5.0;
+
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 && i + 1 < argc) {
+            ip = argv[++i];
+        } else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc) {
+            port = (uint16_t)atoi(argv[++i]);
+        } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
+            pkt_size = (size_t)strtoull(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
+            rate_mbps = strtod(argv[++i], NULL);
+        } else if (strcmp(argv[i], "-d") == 0 && i + 1 < argc) {
+            duration_sec = strtod(argv[++i], NULL);
+        } else {
+            usage(argv[0]);
+            return 1;
+        }
+    }
+
+    if (is_server) {
+        return run_server(port);
+    }
+    return run_client(ip, port, pkt_size, rate_mbps, duration_sec);
+}
+EOF
+gcc -std=c11 -O2 ~/udp_bench.c -o ~/udp_bench -lm
 WORKDIR="${HOME}/.lab_infra_6ghz_fiber_sat"
 FIBER_DB="${WORKDIR}/fiber_restoration.json"
 SAT_CACHE="${WORKDIR}/celestrak_active.tle"
