@@ -179,3 +179,32 @@ chmod +x ~/lab_infra_tracker.sh
 
 ~/lab_infra_tracker.sh all "RED-6GHZ-TEST" "STARLINK"
 ~/lab_infra_tracker.sh fiber-update "Edificio Poniente" "Vertical Piso 1 -> Piso 6" "PRUEBAS" "0.28" "Atenuación dentro de margen"
+
+cat << 'EOF' > ~/boot_x86_64.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+IMG_PATH="${1:-$HOME/x86_64_disk.qcow2}"
+RAM_MB="${2:-2048}"
+CORES="${3:-4}"
+
+if [ ! -f "$IMG_PATH" ]; then
+  echo "Disk image not found: $IMG_PATH" >&2
+  exit 1
+fi
+
+qemu-system-x86_64 \
+  -machine q35 \
+  -accel tcg,thread=multi \
+  -cpu qemu64 \
+  -smp "sockets=1,cores=${CORES},threads=1" \
+  -m "$RAM_MB" \
+  -drive if=pflash,format=raw,readonly=on,file="$PREFIX/share/qemu/edk2-x86_64-code.fd" \
+  -drive "file=${IMG_PATH},if=virtio,format=qcow2" \
+  -boot c \
+  -netdev user,id=net0,hostfwd=tcp::2222-:22 \
+  -device virtio-net-pci,netdev=net0 \
+  -vga std \
+  -vnc 127.0.0.1:1
+EOF
+chmod +x ~/boot_x86_64.sh
