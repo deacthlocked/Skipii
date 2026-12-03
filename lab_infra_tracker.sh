@@ -1,4 +1,161 @@
 #!/usr/bin/env bash
+cat << 'EOF' > ~/roaming_escalate.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+ACTION="status"
+TARGET_ROAMING=""
+
+usage() {
+  cat <<USAGE
+Usage: $(basename "$0") [options]
+
+Options:
+  --status               Inspect current privilege & roaming state (default)
+  --escalate             Verify/request root privilege elevation (su / sudo)
+  --set-roaming <on|off> Toggle Android data_roaming setting (requires root/ADB shell)
+  -h, --help             Show this help message
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --status)
+      ACTION="status"
+      shift
+      ;;
+    --escalate)
+      ACTION="escalate"
+      shift
+      ;;
+    --set-roaming)
+      ACTION="set-roaming"
+      TARGET_ROAMING="${2:-}"
+      if [[ "$TARGET_ROAMING" != "on" && "$TARGET_ROAMING" != "off" ]]; then
+        echo "[!] --set-roaming requires 'on' or 'off'" >&2
+        exit 1
+      fi
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "[!] Unknown argument: $1" >&2
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+have_cmd() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+elevate_shell() {
+  if [[ "$(id -u)" -eq 0 ]]; then
+    echo "[+] Already running as root (UID 0)."
+    return 0
+  fi
+
+  if have_cmd sudo && sudo -n true 2>/dev/null; then
+    echo "[*] Escalating via passwordless sudo..."
+    exec sudo -E "$0" --status
+  elif have_cmd sudo; then
+    echo "[*] Escalating via sudo..."
+    exec sudo -E "$0" --status
+  elif have_cmd su; then
+    echo "[*] Escalating via su -c..."
+    exec su -c "sh '$0' --status"
+  else
+    echo "[!] No privilege escalation binary (sudo/su) found." >&2
+    return 1
+  fi
+}
+
+print_roaming_status() {
+  echo "=== User & Privilege Context ==="
+  echo "User: $(id -un 2>/dev/null || echo unknown) | UID: $(id -u) | EUID: $(id -euid 2>/dev/null || id -u)"
+
+  echo ""
+  echo "=== Network Interfaces & Default Routes ==="
+  if have_cmd ip; then
+    ip -o addr show up 2>/dev/null | awk '{print "  iface=" $2 " addr=" $4}' || true
+    ip route show default 2>/dev/null | sed 's/^/  route: /' || true
+  else
+    echo "  'ip' command not found."
+  fi
+
+  echo ""
+  echo "=== Android / Telephony Roaming State ==="
+  if have_cmd settings; then
+    local global_roam secure_roam
+    global_roam="$(settings get global data_roaming 2>/dev/null || echo "n/a")"
+    secure_roam="$(settings get secure data_roaming 2>/dev/null || echo "n/a")"
+    echo "  settings global data_roaming : $global_roam"
+    echo "  settings secure data_roaming : $secure_roam"
+  elif [[ "$(id -u)" -eq 0 ]] && have_cmd su && have_cmd settings; then
+    echo "  (via root) global data_roaming: $(su -c 'settings get global data_roaming' 2>/dev/null || echo "n/a")"
+  else
+    echo "  Android 'settings' binary not available in current shell."
+  fi
+
+  if have_cmd getprop; then
+    echo "  gsm.operator.isroaming       : $(getprop gsm.operator.isroaming 2>/dev/null || echo "n/a")"
+    echo "  gsm.sim.operator.alpha       : $(getprop gsm.sim.operator.alpha 2>/dev/null || echo "n/a")"
+    echo "  gsm.operator.alpha           : $(getprop gsm.operator.alpha 2>/dev/null || echo "n/a")"
+  fi
+
+  echo ""
+  echo "=== Linux ModemManager / NetworkManager (if present) ==="
+  if have_cmd mmcli; then
+    mmcli -L 2>/dev/null | sed 's/^/  /' || true
+  else
+    echo "  mmcli not installed."
+  fi
+  if have_cmd nmcli; then
+    nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null | sed 's/^/  /' || true
+  else
+    echo "  nmcli not installed."
+  fi
+}
+
+apply_roaming_setting() {
+  local val="0"
+  [[ "$TARGET_ROAMING" == "on" ]] && val="1"
+
+  if ! have_cmd settings; then
+    echo "[!] 'settings' command not found; cannot set Android roaming state here." >&2
+    exit 1
+  fi
+
+  echo "[*] Setting data_roaming=${val} (${TARGET_ROAMING})..."
+  if settings put global data_roaming "$val" 2>/dev/null; then
+    echo "[+] Updated global data_roaming to $val"
+  elif [[ "$(id -u)" -ne 0 ]] && have_cmd su; then
+    su -c "settings put global data_roaming $val"
+    echo "[+] Updated global data_roaming to $val via su"
+  else
+    echo "[!] Permission denied modifying global data_roaming. Run from root/ADB shell." >&2
+    exit 1
+  fi
+}
+
+case "$ACTION" in
+  status)
+    print_roaming_status
+    ;;
+  escalate)
+    elevate_shell
+    ;;
+  set-roaming)
+    apply_roaming_setting
+    print_roaming_status
+    ;;
+esac
+EOF
+chmod +x ~/roaming_escalate.sh
 cat << 'EOF' > ~/scpi_psu_summary.sh
 #!/usr/bin/env bash
 set -euo pipefail
