@@ -11,6 +11,88 @@ if [ ! -f "$CSV_FILE" ]; then
 fi
 
 awk -F',' '
+function trim(s) {
+  gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+  return s
+}
+
+function is_num(s) {
+  return (s ~ /^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/)
+}
+
+NR == 1 { next }
+
+{
+  v_raw = trim($2)
+  a_raw = trim($3)
+
+  v_ok = is_num(v_raw)
+  a_ok = is_num(a_raw)
+
+  if (v_ok) {
+    v = v_raw + 0
+    v_sum += v
+    if (!v_init || v < v_min) v_min = v
+    if (!v_init || v > v_max) v_max = v
+    v_init = 1
+    v_n++
+  }
+
+  if (a_ok) {
+    a = a_raw + 0
+    a_sum += a
+    if (!a_init || a < a_min) a_min = a
+    if (!a_init || a > a_max) a_max = a
+    a_init = 1
+    a_n++
+  }
+
+  if (v_ok && a_ok) {
+    p = v * a
+    p_sum += p
+    if (!p_init || p < p_min) p_min = p
+    if (!p_init || p > p_max) p_max = p
+    p_init = 1
+    p_n++
+  }
+}
+
+END {
+  printf "File: %s\n", FILENAME
+
+  if (v_n > 0) {
+    printf "Voltage (V) [n=%d]: min=%.4f avg=%.4f max=%.4f\n", v_n, v_min, v_sum / v_n, v_max
+  } else {
+    printf "Voltage (V) [n=0]: no valid numeric samples\n"
+  }
+
+  if (a_n > 0) {
+    printf "Current (A) [n=%d]: min=%.4f avg=%.4f max=%.4f\n", a_n, a_min, a_sum / a_n, a_max
+  } else {
+    printf "Current (A) [n=0]: no valid numeric samples\n"
+  }
+
+  if (p_n > 0) {
+    printf "Power   (W) [n=%d]: min=%.4f avg=%.4f max=%.4f\n", p_n, p_min, p_sum / p_n, p_max
+  } else {
+    printf "Power   (W) [n=0]: no paired numeric voltage/current samples\n"
+  }
+}
+' "$CSV_FILE"
+EOF
+chmod +x ~/scpi_psu_summary.sh
+cat << 'EOF' > ~/scpi_psu_summary.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+CSV_FILE="${1:-$HOME/psu_telemetry.csv}"
+
+if [ ! -f "$CSV_FILE" ]; then
+  echo "Error: CSV file $CSV_FILE not found." >&2
+  exit 1
+fi
+
+awk -F',' '
 NR == 1 { next }
 {
   gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2)
