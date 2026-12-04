@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+clang --target=aarch64-linux-gnu -O2 -Wall -o main_arm64 main.c
+file main_arm64
 file main_arm64
 clang --target=aarch64-linux-gnu -O2 -Wall -o main_arm64 main.c
 # Cross-compiling from an x86_64 host:
