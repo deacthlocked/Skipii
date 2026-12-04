@@ -8,3 +8,6 @@ verilator --cc --exe --build --trace -Wall \
   fsm_seq_detector.sv tb_fsm_seq_detector.cpp
 gtkwave fsm_verilator.vcd
 ./obj_dir/Vfsm_seq_detector
+g++ -std=c++17 -O2 -Wall -Wextra gforce_android_linux.cpp -o gforce_android_linux
+./gforce_android_linux
+
