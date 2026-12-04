@@ -1,3 +1,5 @@
+adb connect 192.168.1.50:5555
+adb wait-for-device
 adb push kali-linux.iso /data/local/tmp/target.iso
 adb push iso_writer_sha256_ndk /data/local/tmp/iso_writer_sha256_ndk
 adb shell chmod 0755 /data/local/tmp/iso_writer_sha256_ndk
