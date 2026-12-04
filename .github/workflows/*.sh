@@ -22,3 +22,11 @@ adb push iso_writer_ndk /data/local/tmp/iso_writer_ndk
 adb shell chmod 0755 /data/local/tmp/iso_writer_ndk
 adb shell /data/local/tmp/iso_writer_ndk /data/local/tmp/image.iso /data/local/tmp/out.img
 
+TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+SYSROOT="$TOOLCHAIN/sysroot"
+CXX="$TOOLCHAIN/bin/aarch64-linux-android29-clang++"
+"$CXX" -std=c++17 -O2 -Wall -Wextra \
+  iso_writer_sha256_ndk.cpp \
+  -lcrypto \
+  -o iso_writer_sha256_ndk
+
