@@ -1,4 +1,45 @@
 #!/usr/bin/env bash
+cp ~/em_sonify_mcp.sh ~/em_sonify_mcp.sh.bak
+cat << 'EOF' > ~/em_sonify_mcp.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+OUT_WAV="/tmp/em_sonify_smoke.wav"
+echo "Generando WAV de prueba en ${OUT_WAV}..." >&2
+
+python3 - <<'PY' "$OUT_WAV"
+import math
+import struct
+import sys
+import wave
+
+out_path = sys.argv[1]
+sample_rate = 16000
+duration_sec = 0.25
+freq_hz = 440.0
+amplitude = 12000
+
+with wave.open(out_path, "wb") as wav_file:
+    wav_file.setnchannels(1)
+    wav_file.setsampwidth(2)
+    wav_file.setframerate(sample_rate)
+    frames = bytearray()
+    total_samples = int(sample_rate * duration_sec)
+    for i in range(total_samples):
+        val = int(amplitude * math.sin(2.0 * math.pi * freq_hz * (i / sample_rate)))
+        frames.extend(struct.pack("<h", val))
+    wav_file.writeframes(bytes(frames))
+PY
+
+printf '%s\n' "$OUT_WAV"
+EOF
+chmod +x ~/em_sonify_mcp.sh
+
+python3 ~/test_em_sonify_mcp.py
+
+# Restaurar tu script original y limpiar el WAV temporal
+mv ~/em_sonify_mcp.sh.bak ~/em_sonify_mcp.sh
+rm -f /tmp/em_sonify_smoke.wav
 python3 ~/em_sonify_mcp_server.py < /dev/null 2> /tmp/mcp_stderr.log | cat -A
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"mcp-smoke-client","version":"1.0.0"}}}' \
