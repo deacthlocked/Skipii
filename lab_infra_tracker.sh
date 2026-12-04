@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+python3 ~/em_sonify_mcp_server.py < /dev/null 2> /tmp/mcp_stderr.log | cat -A
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"mcp-smoke-client","version":"1.0.0"}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
