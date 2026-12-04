@@ -1,3 +1,5 @@
+g++ -std=c++17 -O2 -Wall -Wextra pwr_plant_pid.cpp -o pwr_plant_pid
+./pwr_plant_pid
 cat << 'EOF' > ~/lab/scripts/net_quad_tool.py
 #!/usr/bin/env python3
 import subprocess
