@@ -1,3 +1,5 @@
+adb connect 192.168.1.50:5555
+adb devices
 verilator --cc --exe --build --trace -Wall \
   -CFLAGS "-std=c++17 -O2" \
   fsm_seq_detector.sv tb_fsm_seq_detector.cpp
