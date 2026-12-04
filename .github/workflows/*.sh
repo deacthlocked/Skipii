@@ -1,3 +1,6 @@
+adb push kali-linux.iso /data/local/tmp/target.iso
+adb push iso_writer_sha256_ndk /data/local/tmp/iso_writer_sha256_ndk
+adb shell chmod 0755 /data/local/tmp/iso_writer_sha256_ndk
 adb shell /data/local/tmp/iso_writer_sha256_ndk \
   /data/local/tmp/target.iso \
   /data/local/tmp/output.img \
