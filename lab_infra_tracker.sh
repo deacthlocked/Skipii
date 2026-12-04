@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+g++ -std=c++17 -O2 -Wall -Wextra -pthread battery_ctrl.cpp -o battery_ctrl
 sudo apt install libnfc-dev libnfc-tools
 # with an ACR122U reader:
 nfc-list                # detect tags
