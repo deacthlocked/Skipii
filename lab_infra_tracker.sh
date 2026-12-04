@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Cross-compiling from an x86_64 host:
+aarch64-linux-gnu-gcc -O2 -Wall -o main_arm64 main.c
+# Compiling directly on an ARM64 system (e.g. Raspberry Pi / Termux / Ubuntu ARM64):
+gcc -O2 -Wall -o main_arm64 main.c
 cat << 'EOF' > ~/em_sonify_mcp.sh
 #!/usr/bin/env bash
 set -euo pipefail
