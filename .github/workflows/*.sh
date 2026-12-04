@@ -1,3 +1,7 @@
+adb shell /data/local/tmp/iso_writer_sha256_ndk \
+  /data/local/tmp/target.iso \
+  /data/local/tmp/output.img \
+  --expected-sha256 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 adb connect 192.168.1.50:5555
 adb push wifislax.iso /data/local/tmp/image.iso
 adb push iso_writer_ndk /data/local/tmp/iso_writer_ndk
