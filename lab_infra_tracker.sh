@@ -2,6 +2,8 @@
 sudo apt install libnfc-dev libnfc-tools
 # with an ACR122U reader:
 nfc-list                # detect tags
+ls /dev/cu.usb* /dev/tty.usb*
+ls /dev/ttyACM* /dev/ttyUSB*
 mfoc -O card_dump.mfd   # MIFARE Classic key recovery + dump
 nfc-mfclassic w A card_dump.mfd card_dump.mfd   # write to a blank UID-changeable card
 cp ~/em_sonify_mcp.sh ~/em_sonify_mcp.sh.bak
