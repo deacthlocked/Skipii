@@ -30,7 +30,6 @@ CXX="$TOOLCHAIN/bin/aarch64-linux-android29-clang++"
 adb push iso_writer_ndk /data/local/tmp/iso_writer_ndk
 adb shell chmod 0755 /data/local/tmp/iso_writer_ndk
 adb shell /data/local/tmp/iso_writer_ndk /data/local/tmp/image.iso /data/local/tmp/out.img
-
 TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
 SYSROOT="$TOOLCHAIN/sysroot"
 CXX="$TOOLCHAIN/bin/aarch64-linux-android29-clang++"
