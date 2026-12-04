@@ -166,3 +166,6 @@ case "${cmd}" in
     exit 1
     ;;
 esac
+g++ -std=c++17 -O2 -Wall -Wextra pwr_plant_sim.cpp -o pwr_plant_sim
+./pwr_plant_sim
+
