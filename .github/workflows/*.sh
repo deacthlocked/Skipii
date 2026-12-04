@@ -15,4 +15,10 @@ gtkwave fsm_verilator.vcd
 ./obj_dir/Vfsm_seq_detector
 g++ -std=c++17 -O2 -Wall -Wextra gforce_android_linux.cpp -o gforce_android_linux
 ./gforce_android_linux
+TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64"
+CXX="$TOOLCHAIN/bin/aarch64-linux-android29-clang++"
+"$CXX" -std=c++17 -O2 -Wall -Wextra iso_writer_ndk.cpp -o iso_writer_ndk
+adb push iso_writer_ndk /data/local/tmp/iso_writer_ndk
+adb shell chmod 0755 /data/local/tmp/iso_writer_ndk
+adb shell /data/local/tmp/iso_writer_ndk /data/local/tmp/image.iso /data/local/tmp/out.img
 
