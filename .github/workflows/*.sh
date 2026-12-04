@@ -1,4 +1,7 @@
 adb connect 192.168.1.50:5555
+adb push wifislax.iso /data/local/tmp/image.iso
+adb push iso_writer_ndk /data/local/tmp/iso_writer_ndk
+adb shell chmod 0755 /data/local/tmp/iso_writer_ndk
 adb devices
 verilator --cc --exe --build --trace -Wall \
   -CFLAGS "-std=c++17 -O2" \
