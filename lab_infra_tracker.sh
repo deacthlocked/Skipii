@@ -1,5 +1,6 @@
 sudo modprobe vcan
 sudo ip link add dev vcan0 type vcan
+g++ -O2 -Wall -Wextra -lm -o motion_gate motion_gate.cpp
 sudo ip link set up vcan0
 ./can_auth
 #!/usr/bin/env bash
