@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
+adb shell cat /proc/net/tcp6 | python3 -c '
+import ipaddress, sys
 
+def decode_v6(hex32):
+    raw = b"".join(bytes.fromhex(hex32[i:i+8])[::-1] for i in range(0, 32, 8))
+    addr = ipaddress.IPv6Address(raw)
+    if addr.ipv4_mapped:
+        return f"::ffff:{addr.ipv4_mapped}"
+    return str(addr)
+
+next(sys.stdin)
+for line in sys.stdin:
+    parts = line.split()
+    if len(parts) < 8:
+        continue
+    lh, lp = parts[1].split(":")
+    rh, rp = parts[2].split(":")
+    laddr = f"[{decode_v6(lh)}]:{int(lp, 16)}"
+    raddr = f"[{decode_v6(rh)}]:{int(rp, 16)}"
+    print(f"{laddr:<45} -> {raddr:<45} st={parts[3]} uid={parts[7]}")
+'
+}
 WORKDIR="${HOME}/.lab_monerod_ev"
 LOG_DIR="${WORKDIR}/logs"
 EV_LOG="${WORKDIR}/ev_telemetry_events.jsonl"
