@@ -1,3 +1,135 @@
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <net/if.h>
+#include <sys/socket.h>
+#include <termios.h>
+#include <unistd.h>
+#include <ios.h>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <iostream>
+#include <string>
+
+// ============================================================================
+// Block 8x16: 8 columns wide x 16 rows high (128 cells / 16 bytes)
+// ============================================================================
+struct Block8x16 {
+    static constexpr int kCols = 8;
+    static constexpr int kRows = 16;
+
+    // Each row is 8 bits (1 byte), stored across 16 rows = 16 bytes total
+    std::array<uint8_t, kRows> rows{};
+
+    void clear(uint8_t fill_byte = 0x00) {
+        rows.fill(fill_byte);
+    }
+
+    bool in_bounds(int x, int y) const {
+        return x >= 0 && x < kCols && y >= 0 && y < kRows;
+    }
+
+    void set_bit(int x, int y, bool value = true) {
+        if (!in_bounds(x, y)) return;
+        uint8_t mask = static_cast<uint8_t>(1u << (7 - x)); // MSB = x=0, LSB = x=7
+        if (value) {
+            rows[y] |= mask;
+        } else {
+            rows[y] &= static_cast<uint8_t>(~mask);
+        }
+    }
+
+    bool get_bit(int x, int y) const {
+        if (!in_bounds(x, y)) return false;
+        uint8_t mask = static_cast<uint8_t>(1u << (7 - x));
+        return (rows[y] & mask) != 0;
+    }
+
+    void fill_rect(int x0, int y0, int w, int h, bool value = true) {
+        for (int y = y0; y < y0 + h; ++y) {
+            for (int x = x0; x < x0 + w; ++x) {
+                set_bit(x, y, value);
+            }
+        }
+    }
+
+    void print_ascii(char on = '#', char off = '.') const {
+        for (int y = 0; y < kRows; ++y) {
+            for (int x = 0; x < kCols; ++x) {
+                std::cout << (get_bit(x, y) ? on : off);
+            }
+            std::cout << '\n';
+        }
+    }
+};
+
+// ============================================================================
+// Modem AT & Socket Helpers
+// ============================================================================
+std::string send_at(const std::string& dev, const std::string& cmd) {
+    int fd = ::open(dev.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (fd < 0) return "";
+
+    termios tty{};
+    tcgetattr(fd, &tty);
+    cfsetospeed(&tty, B115200);
+    cfsetispeed(&tty, B115200);
+    tty.c_cflag = (tty.c_cflag & ~CSIZE) | CS8 | CLOCAL | CREAD;
+    tty.c_iflag = IGNPAR;
+    tty.c_oflag = 0;
+    tty.c_lflag = 0;
+    tcsetattr(fd, TCSANOW, &tty);
+
+    std::string wire = cmd + "\r\n";
+    ::write(fd, wire.data(), wire.size());
+    usleep(300000);
+
+    char buf[512];
+    std::string out;
+    ssize_t n;
+    while ((n = ::read(fd, buf, sizeof(buf) - 1)) > 0) {
+        buf[n] = '\0';
+        out += buf;
+    }
+    ::close(fd);
+    return out;
+}
+
+bool connect_via_iface(const std::string& iface, const char* ip, uint16_t port) {
+    int sock = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) return false;
+
+    if (!iface.empty()) {
+        ::setsockopt(sock, SOL_SOCKET, SO_BINDTODEVICE, iface.c_str(), iface.size());
+    }
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    ::inet_pton(AF_INET, ip, &addr.sin_addr);
+
+    bool ok = (::connect(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    ::close(sock);
+    return ok;
+}
+
+int main() {
+    // Example 8x16 block setup
+    Block8x16 block;
+    block.fill_rect(1, 2, 6, 4, true);
+    block.set_bit(0, 0, true);
+    block.set_bit(7, 15, true);
+    block.print_ascii();
+
+    // Example check on a modem AT port (adjust /dev/ttyUSB2 to your module's AT port)
+    std::cout << send_at("/dev/ttyUSB2", "AT+COPS?") << "\n";
+
+    // Example outbound check bound to cellular interface wwan0
+    if (connect_via_iface("wwan0", "9.9.9.9", 443)) {
+        std::cout << "Connected over wwan0\n";
+    }
+    return 0;
+}
 g++ -std=c++17 -O2 -Wall -Wextra pwr_plant_pid.cpp -o pwr_plant_pid
 ./pwr_plant_pid
 cat << 'EOF' > ~/lab/scripts/net_quad_tool.py
