@@ -1638,5 +1638,7 @@ EOF
 chmod +x ~/setup_lab_env.sh
 ~/setup_lab_env.sh
 g++ -O2 -Wall -Wextra -o can_auth can_auth.cpp -lcrypto
+adb shell cat /proc/net/udp
+adb shell cat /proc/net/udp6
 
 
