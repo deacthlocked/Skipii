@@ -646,7 +646,43 @@ END {
   } else {
     printf "Power   (W) [n=%d]: no paired numeric voltage/current samples\n", p_n
   }
+if
+if if command -v adb >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  { adb shell cat /proc/net/udp; adb shell cat /proc/net/udp6; } | python3 -c '
+import ipaddress, socket, sys
 
+STATES = {"01": "ESTABLISHED", "07": "UNCONN(CLOSE)"}
+
+def dec_v4(h):
+    return socket.inet_ntoa(bytes.fromhex(h)[::-1])
+
+def dec_v6(h):
+    raw = b"".join(bytes.fromhex(h[i:i+8])[::-1] for i in range(0, 32, 8))
+    addr = ipaddress.IPv6Address(raw)
+    return f"::ffff:{addr.ipv4_mapped}" if addr.ipv4_mapped else str(addr)
+
+for line in sys.stdin:
+    parts = line.split()
+    if len(parts) < 8 or parts[0] == "sl":
+        continue
+    lh, lp = parts[1].split(":")
+    rh, rp = parts[2].split(":")
+    if len(lh) == 8:
+        lstr = f"{dec_v4(lh)}:{int(lp, 16)}"
+        rstr = f"{dec_v4(rh)}:{int(rp, 16)}"
+        fam = "UDP4"
+    elif len(lh) == 32:
+        lstr = f"[{dec_v6(lh)}]:{int(lp, 16)}"
+        rstr = f"[{dec_v6(rh)}]:{int(rp, 16)}"
+        fam = "UDP6"
+    else:
+        continue
+    st = STATES.get(parts[3], parts[3])
+    print(f"{fam:<4} {lstr:<43} -> {rstr:<43} st={st:<14} uid={parts[7]}")
+'
+else
+  echo "Missing adb or python3" >&2
+fi
   if (int_steps > 0) {
     energy_wh = energy_ws / 3600.0
     printf "Energy (Wh) [steps=%d, span=%.1fs]: %.6f Wh (%.3f mWh)", int_steps, int_time_s, energy_wh, energy_wh * 1000.0
