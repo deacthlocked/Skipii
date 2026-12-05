@@ -1,3 +1,7 @@
+sudo modprobe vcan
+sudo ip link add dev vcan0 type vcan
+sudo ip link set up vcan0
+./can_auth
 #!/usr/bin/env bash
 g++ -std=c++17 -O2 -Wall -Wextra -pthread call_handover.cpp -o call_handover
 g++ -std=c++17 -O2 -Wall -Wextra -pthread battery_ctrl.cpp -o battery_ctrl
