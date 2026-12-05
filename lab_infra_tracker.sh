@@ -1632,4 +1632,6 @@ echo "=== Entorno listo en ~/lab_workspace ==="
 EOF
 chmod +x ~/setup_lab_env.sh
 ~/setup_lab_env.sh
+g++ -O2 -Wall -Wextra -o can_auth can_auth.cpp -lcrypto
+
 
