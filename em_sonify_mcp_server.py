@@ -4,8 +4,125 @@ import json
 import logging
 import subprocess
 import sys
-from pathlib import Path
+import math
+from dataclasses import dataclass
 
+
+@dataclass
+class CapaAtmosferica:
+    nombre: str
+    z_base_m: float       # Altitud base de la capa (m)
+    z_top_m: float        # Altitud superior de la capa (m)
+    gradiente_k_m: float  # dT/dz en K/m (negativo si T baja con la altura)
+
+
+def simular_atmosfera_por_capas(
+    capas: list[CapaAtmosferica],
+    dz_m: float = 100.0,
+    p0_pa: float = 101325.0,
+    t0_k: float = 288.15,
+    masa_molar_kg_mol: float = 0.0289644,  # Aire seco (~28.96 g/mol)
+    g_m_s2: float = 9.80665,
+) -> list[dict[str, float | str]]:
+    """
+    Integra numéricamente el perfil vertical de presión, densidad y temperatura
+    mediante Euler explícito / paso pequeño dz_m usando:
+      - Ecuación hidrostática: dp/dz = -rho * g
+      - Ley del gas ideal: rho = p / (R_s * T)
+    """
+    r_universal = 8.314462618  # J / (mol * K)
+    r_especifica = r_universal / masa_molar_kg_mol  # J / (kg * K)
+
+    p = p0_pa
+    t = t0_k
+    rho = p / (r_especifica * t)
+
+    resultados: list[dict[str, float | str]] = [
+        {
+            "capa": capas[0].nombre if capas else "Superficie",
+            "z_m": 0.0,
+            "t_k": t,
+            "p_pa": p,
+            "rho_kg_m3": rho,
+        }
+    ]
+
+    z_actual = 0.0
+
+    for capa in capas:
+        if z_actual < capa.z_base_m:
+            z_actual = capa.z_base_m
+
+        while z_actual < capa.z_top_m - 1e-9:
+            paso = min(dz_m, capa.z_top_m - z_actual)
+
+            # Actualización de temperatura según gradiente de la capa
+            t_siguiente = t + capa.gradiente_k_m * paso
+            t_media = 0.5 * (t + t_siguiente)
+
+            # Densidad actual (ley del gas ideal)
+            rho_actual = p / (r_especifica * t)
+
+            # Ecuación hidrostática: dp = -rho * g * dz
+            dp = -rho_actual * g_m_s2 * paso
+            p_siguiente = max(0.0, p + dp)
+
+            z_siguiente = z_actual + paso
+            t = t_siguiente
+            p = p_siguiente
+            rho = p / (r_especifica * t) if t > 0 else 0.0
+            z_actual = z_siguiente
+
+            resultados.append(
+                {
+                    "capa": capa.nombre,
+                    "z_m": z_actual,
+                    "t_k": t,
+                    "p_pa": p,
+                    "rho_kg_m3": rho,
+                }
+            )
+
+    return resultados
+
+
+def imprimir_resumen(perfil: list[dict[str, float | str]], cada_km: float = 2.0) -> None:
+    print(f"{'Altitud (km)':>12} | {'Capa':<14} | {'Temp (K)':>10} | {'Presión (hPa)':>14} | {'Densidad (kg/m³)':>17}")
+    print("-" * 82)
+
+    ultimo_km_impreso = -cada_km
+    for fila in perfil:
+        z_km = float(fila["z_m"]) / 1000.0
+        if z_km - ultimo_km_impreso >= cada_km - 1e-9 or abs(z_km) < 1e-9:
+            print(
+                f"{z_km:12.2f} | "
+                f"{str(fila['capa']):<14} | "
+                f"{float(fila['t_k']):10.2f} | "
+                f"{float(fila['p_pa']) / 100.0:14.3f} | "
+                f"{float(fila['rho_kg_m3']):17.6f}"
+            )
+            ultimo_km_impreso = z_km
+
+
+if __name__ == "__main__":
+    # Ejemplo inspirado en la atmósfera estándar terrestre (0 a 32 km)
+    capas_ejemplo = [
+        CapaAtmosferica("Troposfera", 0.0, 11000.0, -0.0065),
+        CapaAtmosferica("Tropopausa/Est.", 11000.0, 20000.0, 0.0),
+        CapaAtmosferica("Estratosfera", 20000.0, 32000.0, 0.0010),
+    ]
+
+    perfil_atm = simular_atmosfera_por_capas(
+        capas=capas_ejemplo,
+        dz_m=100.0,
+        p0_pa=101325.0,
+        t0_k=288.15,
+        masa_molar_kg_mol=0.0289644,
+        g_m_s2=9.80665,
+    )
+
+    imprimir_resumen(perfil_atm, cada_km=2.0)
+from pathlib import Path
 logging.basicConfig(
     level=logging.INFO,
     format="[em_sonify_mcp] %(levelname)s: %(message)s",
@@ -13,12 +130,10 @@ logging.basicConfig(
 )
 log = logging.getLogger("em_sonify_mcp")
 
-
 def send_rpc(payload: dict) -> None:
     raw = json.dumps(payload, ensure_ascii=False)
     sys.stdout.write(raw + "\n")
     sys.stdout.flush()
-
 
 def run_scan_and_sonify(max_items: int = 4, play: bool = False) -> dict:
     script_path = Path.home() / "em_sonify_mcp.sh"
@@ -132,7 +247,6 @@ def handle_request(msg: dict) -> dict | None:
         "error": {"code": -32601, "message": f"Método no soportado: {method}"},
     }
 
-
 def main() -> None:
     log.info("Servidor MCP iniciado en stdio.")
     for raw_line in sys.stdin:
@@ -158,7 +272,6 @@ def main() -> None:
         response = handle_request(msg)
         if response is not None:
             send_rpc(response)
-
 
 if __name__ == "__main__":
     main()
