@@ -7,14 +7,12 @@ import sys
 import math
 from dataclasses import dataclass
 
-
 @dataclass
 class CapaAtmosferica:
     nombre: str
     z_base_m: float       # Altitud base de la capa (m)
     z_top_m: float        # Altitud superior de la capa (m)
     gradiente_k_m: float  # dT/dz en K/m (negativo si T baja con la altura)
-
 
 def simular_atmosfera_por_capas(
     capas: list[CapaAtmosferica],
@@ -102,7 +100,6 @@ def imprimir_resumen(perfil: list[dict[str, float | str]], cada_km: float = 2.0)
                 f"{float(fila['rho_kg_m3']):17.6f}"
             )
             ultimo_km_impreso = z_km
-
 
 if __name__ == "__main__":
     # Ejemplo inspirado en la atmósfera estándar terrestre (0 a 32 km)
