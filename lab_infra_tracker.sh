@@ -203,6 +203,21 @@ static bool sam_handshake(int fd) {
     }
     return true;
 }
+mkdir -p "$HOME/.config/logrotate" "$HOME/logs"
+
+cat << EOF > "$HOME/.config/logrotate/ha_tv_logger"
+$HOME/logs/ha_tv_events.log {
+    daily
+    rotate 14
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+    create 0644 $USER $USER
+}
+EOF
+
 
 /* Crea la sesión STREAM de control; destination_arg puede ser "TRANSIENT" o una clave Base64 */
 bool sam_session_create(SamStreamSession *sess,
