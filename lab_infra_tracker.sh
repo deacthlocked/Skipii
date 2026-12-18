@@ -314,6 +314,40 @@ int main(void) {
     sam_session_close(&sess);
     return 0;
 }
+g++ -std=c++20 -O2 -Wall -Wextra sim_6dof_ekf_gyro_bias_csv.cpp -o sim_ekf12
+./sim_ekf12 --joseph   vuelo_joseph.csv
+./sim_ekf12 --standard vuelo_std.csv
+
+python3 - <<'EOF'
+import csv, math, numpy as np
+
+def chi2_95(dof):
+    z_l, z_h = -1.96, 1.96
+    lo = dof * (max(0.0, 1 - 2/(9*dof) + z_l*math.sqrt(2/(9*dof))) ** 3)
+    hi = dof * (max(0.0, 1 - 2/(9*dof) + z_h*math.sqrt(2/(9*dof))) ** 3)
+    return lo, hi
+
+def stats(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    valid = np.array([float(r["gnss_valid"]) for r in rows]) > 0.5
+    nis = np.array([float(r["nis_gnss"]) for r in rows])[valid]
+    nees = np.array([float(r["nees_pos"]) for r in rows])
+    n_lo, n_hi = chi2_95(6)
+    e_lo, e_hi = chi2_95(3)
+    return {
+        "nis_mean": float(nis.mean()),
+        "nis_cov_%": float(100 * np.mean((nis >= n_lo) & (nis <= n_hi))),
+        "nees_mean": float(nees.mean()),
+        "nees_cov_%": float(100 * np.mean((nees >= e_lo) & (nees <= e_hi))),
+    }
+
+for name, path in [("Joseph", "vuelo_joseph.csv"), ("Estándar", "vuelo_std.csv")]:
+    s = stats(path)
+    print(f"{name:8s} -> NIS={s['nis_mean']:.2f} (cov {s['nis_cov_%']:.1f}%) | "
+          f"NEES_pos={s['nees_mean']:.2f} (cov {s['nees_cov_%']:.1f}%)")
+EOF
+
 sudo modprobe vcan
 sudo ip link add dev vcan0 type vcan
 g++ -O2 -Wall -Wextra -lm -o motion_gate motion_gate.cpp
