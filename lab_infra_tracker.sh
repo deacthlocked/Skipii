@@ -22,6 +22,9 @@ typedef struct {
     int ctrl_fd;
 } SamStreamSession;
 
+jq -e . /tmp/wifi-snapshots.jsonl >/dev/null && wc -l /tmp/wifi-snapshots.jsonl
+jq -c 'select(.wifi.rssi_dbm? < -70) | {timestamp, ssid, rssi: .wifi.rssi_dbm}' /tmp/wifi-snapshots.jsonl
+
 typedef struct {
     int stream_fd;
     char *remote_dest;
