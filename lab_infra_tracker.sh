@@ -2249,3 +2249,87 @@ print("Gráfica guardada en: sde_common_vs_indep.png")
 EOF
 python3 sim_sde_common_vs_indep.py
 
+mkdir -p ~/.local/bin
+cat << 'EOF' > ~/.local/bin/compress_msf_audit_archive.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+AUDIT_DIR="${AUDIT_DIR:-/tmp/msf_audit_logs}"
+ARCHIVE_DIR="${ARCHIVE_DIR:-${AUDIT_DIR}/archive}"
+RETAIN_DAYS="${RETAIN_DAYS:-30}"
+COMPRESS_AGE_DAYS="${COMPRESS_AGE_DAYS:-1}"
+LOCK_FILE="${LOCK_FILE:-${AUDIT_DIR}/.msf-cidr-audit.lock}"
+
+mkdir -p "$AUDIT_DIR" "$ARCHIVE_DIR"
+touch "$LOCK_FILE"
+chmod 0600 "$LOCK_FILE"
+
+if command -v gzip >/dev/null 2>&1; then
+  COMPRESS_CMD=(gzip -9 -n -f)
+  EXT=".gz"
+else
+  echo "gzip is required" >&2
+  exit 1
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+  HASH_CMD=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+  HASH_CMD=(shasum -a 256)
+else
+  echo "sha256sum or shasum is required" >&2
+  exit 1
+fi
+
+today_utc="$(date -u +%Y-%m-%d)"
+cutoff_epoch="$(date -u -d "${RETAIN_DAYS} days ago" +%s 2>/dev/null || date -u -v-"${RETAIN_DAYS}d" +%s)"
+compress_cutoff_epoch="$(date -u -d "${COMPRESS_AGE_DAYS} days ago" +%s 2>/dev/null || date -u -v-"${COMPRESS_AGE_DAYS}d" +%s)"
+
+partition_epoch() {
+  local day="$1"
+  date -u -d "${day} 00:00:00" +%s 2>/dev/null || date -u -j -f "%Y-%m-%d %H:%M:%S" "${day} 00:00:00" +%s
+}
+
+exec 9>"$LOCK_FILE"
+flock -x 9
+
+shopt -s nullglob
+for src in "${AUDIT_DIR}"/msf-cidr-audit-*.jsonl; do
+  base="$(basename "$src")"
+  if [[ "$base" =~ ^msf-cidr-audit-([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl$ ]]; then
+    day="${BASH_REMATCH[1]}"
+    [[ "$day" == "$today_utc" ]] && continue
+    p_epoch="$(partition_epoch "$day")"
+    if (( p_epoch <= cutoff_epoch )); then
+      mv -f -- "$src" "${ARCHIVE_DIR}/${base}"
+    fi
+  fi
+done
+
+for raw in "${ARCHIVE_DIR}"/msf-cidr-audit-*.jsonl; do
+  base="$(basename "$raw")"
+  if [[ "$base" =~ ^msf-cidr-audit-([0-9]{4}-[0-9]{2}-[0-9]{2})\.jsonl$ ]]; then
+    day="${BASH_REMATCH[1]}"
+    [[ "$day" == "$today_utc" ]] && continue
+    p_epoch="$(partition_epoch "$day")"
+    (( p_epoch <= compress_cutoff_epoch )) || continue
+
+    "${COMPRESS_CMD[@]}" "$raw"
+    archive_file="${raw}${EXT}"
+    tmp_sum="${archive_file}.sha256.tmp"
+    final_sum="${archive_file}.sha256"
+
+    (
+      cd "$ARCHIVE_DIR"
+      "${HASH_CMD[@]}" "$(basename "$archive_file")" > "$(basename "$tmp_sum")"
+    )
+    mv -f -- "$tmp_sum" "$final_sum"
+  fi
+done
+shopt -u nullglob
+
+flock -u 9
+exec 9>&-
+EOF
+chmod 0755 ~/.local/bin/compress_msf_audit_archive.sh
+
