@@ -766,7 +766,44 @@ elevate_shell() {
     return 1
   fi
 }
+python3 - <<'EOF'
+import csv, math, numpy as np
 
+def chi2_95(dof: int) -> tuple[float, float]:
+    z_l, z_h = -1.96, 1.96
+    lo = dof * (max(0.0, 1.0 - 2.0 / (9.0 * dof) + z_l * math.sqrt(2.0 / (9.0 * dof))) ** 3)
+    hi = dof * (max(0.0, 1.0 - 2.0 / (9.0 * dof) + z_h * math.sqrt(2.0 / (9.0 * dof))) ** 3)
+    return lo, hi
+
+def summarize(path: str) -> dict[str, float]:
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    valid = np.array([float(r["gnss_valid"]) for r in rows]) > 0.5
+    nis = np.array([float(r["nis_gnss"]) for r in rows])[valid]
+    nees_p = np.array([float(r["nees_pos"]) for r in rows])
+    nees_a = np.array([float(r["nees_att"]) for r in rows])
+
+    n_lo, n_hi = chi2_95(6)
+    p_lo, p_hi = chi2_95(3)
+    a_lo, a_hi = chi2_95(3)
+
+    return {
+        "nis_mean": float(nis.mean()),
+        "nis_cov": float(100.0 * np.mean((nis >= n_lo) & (nis <= n_hi))),
+        "nees_p_mean": float(nees_p.mean()),
+        "nees_p_cov": float(100.0 * np.mean((nees_p >= p_lo) & (nees_p <= p_hi))),
+        "nees_a_mean": float(nees_a.mean()),
+        "nees_a_cov": float(100.0 * np.mean((nees_a >= a_lo) & (nees_a <= a_hi))),
+    }
+
+for label, file in [("Joseph", "vuelo_joseph.csv"), ("Estándar", "vuelo_std.csv")]:
+    s = summarize(file)
+    print(
+        f"{label:8s} | NIS={s['nis_mean']:.2f} ({s['nis_cov']:.1f}%) "
+        f"| NEES_pos={s['nees_p_mean']:.2f} ({s['nees_p_cov']:.1f}%) "
+        f"| NEES_att={s['nees_a_mean']:.2f} ({s['nees_a_cov']:.1f}%)"
+    )
+EOF
 print_roaming_status() {
   echo "=== User & Privilege Context ==="
   echo "User: $(id -un 2>/dev/null || echo unknown) | UID: $(id -u) | EUID: $(id -euid 2>/dev/null || id -u)"
