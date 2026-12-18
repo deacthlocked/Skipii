@@ -2150,5 +2150,102 @@ chmod +x ~/setup_lab_env.sh
 g++ -O2 -Wall -Wextra -o can_auth can_auth.cpp -lcrypto
 adb shell cat /proc/net/udp
 adb shell cat /proc/net/udp6
+cat << 'EOF' > sim_sde_common_vs_indep.py
+import numpy as np
+import matplotlib.pyplot as plt
 
+# Parámetros de la SDE: dX_t = -lam * X_t dt + sigma * X_t dW_t
+lam = 0.2        # drift (> 0)
+sigma = 1.0      # intensidad de ruido multiplicativo
+T = 15.0         # tiempo total
+dt = 0.002       # paso de tiempo
+n_steps = int(T / dt)
+n_paths = 500    # número de simulaciones Monte Carlo
+
+X0 = 1.5
+Y0 = 0.5
+seed = 42
+
+rng = np.random.default_rng(seed)
+t = np.linspace(0.0, T, n_steps + 1)
+
+# Arreglos para almacenar trayectorias: (n_paths, n_steps + 1)
+# 1) Ruido común
+Xc = np.empty((n_paths, n_steps + 1))
+Yc = np.empty((n_paths, n_steps + 1))
+Xc[:, 0], Yc[:, 0] = X0, Y0
+
+# 2) Ruido independiente
+Xi = np.empty((n_paths, n_steps + 1))
+Yi = np.empty((n_paths, n_steps + 1))
+Xi[:, 0], Yi[:, 0] = X0, Y0
+
+sqrt_dt = np.sqrt(dt)
+
+for k in range(n_steps):
+    dW1 = rng.normal(0.0, sqrt_dt, size=n_paths)
+    dW2 = rng.normal(0.0, sqrt_dt, size=n_paths)
+
+    # Ruido común: ambas copias reciben dW1
+    Xc[:, k + 1] = Xc[:, k] + (-lam * Xc[:, k]) * dt + sigma * Xc[:, k] * dW1
+    Yc[:, k + 1] = Yc[:, k] + (-lam * Yc[:, k]) * dt + sigma * Yc[:, k] * dW1
+
+    # Ruido independiente: dW1 para Xi, dW2 para Yi
+    Xi[:, k + 1] = Xi[:, k] + (-lam * Xi[:, k]) * dt + sigma * Xi[:, k] * dW1
+    Yi[:, k + 1] = Yi[:, k] + (-lam * Yi[:, k]) * dt + sigma * Yi[:, k] * dW2
+
+diff_common = np.abs(Xc - Yc)
+diff_indep = np.abs(Xi - Yi)
+
+# Resumen numérico en t = T
+lyap_theory = -lam - 0.5 * sigma**2
+ms_rate_theory = -2.0 * lam + sigma**2
+
+print(f"Exponente de Lyapunov teórico (ruido común): {lyap_theory:.3f}")
+print(f"Tasa de media cuadrática teórica (-2*lam + sigma^2): {ms_rate_theory:.3f}")
+print("-" * 55)
+print(f"t = {T:.1f} | Ruido común         -> mediana |X-Y| = {np.median(diff_common[:, -1]):.3e}, E[|X-Y|^2] = {np.mean(diff_common[:, -1]**2):.3e}")
+print(f"t = {T:.1f} | Ruido independiente -> mediana |X-Y| = {np.median(diff_indep[:, -1]):.3e}, E[|X-Y|^2] = {np.mean(diff_indep[:, -1]**2):.3e}")
+
+# Gráfica en escala semilogarítmica
+fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
+
+# Panel 1: 15 trayectorias de ejemplo
+ax = axes[0]
+for i in range(15):
+    ax.plot(t, diff_common[i] + 1e-16, color="tab:blue", alpha=0.35, linewidth=1.0,
+            label="Ruido común" if i == 0 else None)
+    ax.plot(t, diff_indep[i] + 1e-16, color="tab:red", alpha=0.35, linewidth=1.0,
+            label="Ruido independiente" if i == 0 else None)
+
+ax.set_yscale("log")
+ax.set_xlabel("Tiempo $t$")
+ax.set_ylabel(r"$|X_t - Y_t|$ (escala log)")
+ax.set_title("Trayectorias individuales")
+ax.grid(True, which="both", linestyle="--", alpha=0.4)
+ax.legend()
+
+# Panel 2: Mediana empírica y pendiente teórica de Lyapunov
+ax = axes[1]
+med_common = np.median(diff_common, axis=0)
+med_indep = np.median(diff_indep, axis=0)
+lyap_curve = np.abs(X0 - Y0) * np.exp(lyap_theory * t)
+
+ax.plot(t, med_common + 1e-16, color="tab:blue", linewidth=2.0, label="Mediana (ruido común)")
+ax.plot(t, med_indep + 1e-16, color="tab:red", linewidth=2.0, label="Mediana (ruido independiente)")
+ax.plot(t, lyap_curve + 1e-16, color="black", linestyle="--", linewidth=1.6,
+        label=rf"$|X_0-Y_0| e^{{({lyap_theory:.2f})t}}$")
+
+ax.set_yscale("log")
+ax.set_xlabel("Tiempo $t$")
+ax.set_ylabel(r"Mediana de $|X_t - Y_t|$")
+ax.set_title("Convergencia casi segura vs. separación")
+ax.grid(True, which="both", linestyle="--", alpha=0.4)
+ax.legend()
+
+plt.tight_layout()
+plt.savefig("sde_common_vs_indep.png", dpi=150)
+print("Gráfica guardada en: sde_common_vs_indep.png")
+EOF
+python3 sim_sde_common_vs_indep.py
 
