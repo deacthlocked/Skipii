@@ -101,6 +101,9 @@ append_wifi_jsonl_py "wifi-info.json" "/tmp/wifi-snapshots.jsonl"
         return -1;
     }
 
+systemctl --user status ha-tv-logger.service --no-pager
+journalctl --user -u ha-tv-logger.service -n 20 --no-pager
+
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         close(fd);
         return -1;
