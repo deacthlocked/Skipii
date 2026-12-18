@@ -598,6 +598,38 @@ sample_rate = 16000
 duration_sec = 1.2
 n_samples = int(sample_rate * duration_sec)
 
+append_wifi_jsonl_jq() {
+  local src="${1:-wifi-info.json}"
+  local out="${2:-/tmp/wifi-snapshots.jsonl}"
+  local ts
+
+  [ -f "$src" ] && [ -r "$src" ] || {
+    echo "Cannot read $src" >&2
+    return 1
+  }
+
+  ts="$(date -Iseconds)"
+  mkdir -p "$(dirname "$out")"
+
+  {
+    flock -w 5 200 || {
+      echo "Timed out waiting for lock on $out" >&2
+      return 1
+    }
+
+    jq -c --arg ts "$ts" --arg src "$src" '
+      if type != "object" then error("root must be a JSON object") end
+      | {
+          timestamp: $ts,
+          source: $src,
+          wifi: .
+        }
+    ' "$src" >>"$out"
+  } 200>"${out}.lock"
+}
+
+append_wifi_jsonl_jq "wifi-info.json" "/tmp/wifi-snapshots.jsonl"
+
 with wave.open(out_path, "w") as wf:
     wf.setnchannels(1)
     wf.setsampwidth(2)
