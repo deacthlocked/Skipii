@@ -859,7 +859,7 @@ apply_roaming_setting() {
     echo "[!] 'settings' command not found; cannot set Android roaming state here." >&2
     exit 1
   fi
-
+python3 sweep_5g_nfc_em.py --seeds 1 2 3 4 5 6 7 8 --freq-mhz 9000000 --out-csv telcel_nfc_em.csv
   echo "[*] Setting data_roaming=${val} (${TARGET_ROAMING})..."
   if settings put global data_roaming "$val" 2>/dev/null; then
     echo "[+] Updated global data_roaming to $val"
