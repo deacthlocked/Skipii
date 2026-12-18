@@ -565,6 +565,8 @@ done
 have_cmd() {
   command -v "$1" >/dev/null 2>&1
 }
+logrotate -d -s "$HOME/logs/.logrotate.state" "$HOME/.config/logrotate/ha_tv_logger"
+logrotate -s "$HOME/logs/.logrotate.state" "$HOME/.config/logrotate/ha_tv_logger"
 
 # Derive deterministic frequency (220 Hz - 1320 Hz) from BSSID bytes + RSSI
 hex_seed="$(printf '\%s' "$BSSID" | tr -d ':' | cut -c1-6)"
