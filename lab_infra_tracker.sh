@@ -714,7 +714,36 @@ fi
 cat << 'EOF' > ~/em_sonify_mcp.sh
 #!/usr/bin/env bash
 set -euo pipefail
+cat << 'EOF' > "${HOME}/check_rf_mcp.sh"
+#!/usr/bin/env bash
+set -euo pipefail
 
+set -a
+[ -f "${HOME}/.config/rf_link_mcp.env" ] && . "${HOME}/.config/rf_link_mcp.env"
+set +a
+
+grep -nF 'rf_link_mcp.env' "${HOME}/.bashrc" || true
+printf '%s\n' "RF_LOG_DIR=${RF_LOG_DIR:-<unset>}" "MCP_SERVER_NAME=${MCP_SERVER_NAME:-<unset>}"
+[ -n "${RF_LOG_DIR:-}" ] && ls -la "$RF_LOG_DIR"
+
+echo ""
+echo "=== systemd --user (HA TV) ==="
+UNITS=(
+    "ha-tv-logger.service"
+    "ha-tv-logsize.timer"
+    "ha-tv-logrotate.timer"
+)
+printf '%-26s %-10s %-10s %-12s\n' "UNIDAD" "ENABLED" "ACTIVE" "RESULT"
+for unit in "${UNITS[@]}"; do
+    en="$(systemctl --user is-enabled "$unit" 2>/dev/null || true)"
+    act="$(systemctl --user is-active "$unit" 2>/dev/null || true)"
+    res="$(systemctl --user show -p Result --value "$unit" 2>/dev/null || true)"
+    printf '%-26s %-10s %-10s %-12s\n' "$unit" "${en:-n/a}" "${act:-n/a}" "${res:-n/a}"
+done
+EOF
+
+chmod +x "${HOME}/check_rf_mcp.sh"
+bash "${HOME}/check_rf_mcp.sh"
 BSSID="${BSSID:-00:00:00:00:00:00}"
 ESSID="${ESSID:-UNKNOWN_ESSID}"
 RSSI_DBM="${RSSI_DBM:--65}"
