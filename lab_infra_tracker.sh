@@ -29,7 +29,9 @@ typedef struct {
     int stream_fd;
     char *remote_dest;
 } AcceptedStream;
-
+shell_command:
+  log_tv_on: "ssh kali@host_linux '/home/kali/mcp_rf/ha_tv_logger.sh record on --entity media_player.lg_webos_tv'"
+  log_tv_off: "ssh kali@host_linux '/home/kali/mcp_rf/ha_tv_logger.sh record off --entity media_player.lg_webos_tv'"
 /* Conecta por TCP IPv4 al puerto SAM del router local */
 static int sam_tcp_connect(const char *ip, uint16_t port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
