@@ -2336,6 +2336,28 @@ EOF
 chmod 0755 ~/.local/bin/compress_msf_audit_archive.sh
 mkdir -p "$HOME/.config/systemd/user"
 
+mkdir -p "$HOME/.config/systemd/user"
+
+cat << 'EOF' > "$HOME/.config/systemd/user/ha-tv-logger.service"
+[Unit]
+Description=Home Assistant TV State Logger (rf-link-monitor)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-%h/.config/rf_link_mcp.env
+ExecStart=/bin/bash -lc 'set -a; [ -f "$HOME/.config/rf_link_mcp.env" ] && source "$HOME/.config/rf_link_mcp.env"; set +a; exec "$HOME/mcp_rf/ha_tv_logger.sh" poll --entity "${HA_TV_ENTITY:-media_player.lg_webos_tv}" --interval "${HA_POLL_INTERVAL:-15}"'
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now ha-tv-logger.service
+
 cat << 'EOF' > "$HOME/.config/systemd/user/ha-tv-logger.service"
 [Unit]
 Description=Home Assistant TV State Logger (rf-link-monitor)
