@@ -111,6 +111,34 @@ journalctl --user -u ha-tv-logger.service -n 20 --no-pager
     return fd;
 }
 
+mkdir -p "$HOME/.config/systemd/user" "$HOME/logs"
+
+cat << 'EOF' > "$HOME/.config/systemd/user/ha-tv-logrotate.service"
+[Unit]
+Description=Rotate Home Assistant TV events log (rf-link-monitor)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -lc 'set -a; [ -f "$HOME/.config/rf_link_mcp.env" ] && source "$HOME/.config/rf_link_mcp.env"; set +a; LOG_DIR="${RF_LOG_DIR:-$HOME/logs}"; mkdir -p "$LOG_DIR"; exec /usr/sbin/logrotate -s "$LOG_DIR/.logrotate.state" "$HOME/.config/logrotate/ha_tv_logger"'
+EOF
+
+cat << 'EOF' > "$HOME/.config/systemd/user/ha-tv-logrotate.timer"
+[Unit]
+Description=Daily timer for Home Assistant TV log rotation
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now ha-tv-logrotate.timer
+
 /* Envía una línea terminada en '\n' */
 static bool send_line(int fd, const char *line) {
     size_t len = strlen(line);
