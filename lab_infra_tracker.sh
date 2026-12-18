@@ -34,6 +34,58 @@ static int sam_tcp_connect(const char *ip, uint16_t port) {
         return -1;
     }
 
+append_wifi_jsonl_py() {
+  local src="${1:-wifi-info.json}"
+  local out="${2:-/tmp/wifi-snapshots.jsonl}"
+
+  [ -f "$src" ] && [ -r "$src" ] || {
+    echo "Cannot read $src" >&2
+    return 1
+  }
+
+  mkdir -p "$(dirname "$out")"
+
+  python3 - "$src" "$out" <<'EOF'
+import datetime as dt
+import fcntl
+import json
+import sys
+
+src_path, out_path = sys.argv[1], sys.argv[2]
+
+def reject_non_standard_constants(val):
+    raise ValueError(f"Non-standard JSON constant not allowed: {val}")
+
+with open(src_path, "r", encoding="utf-8") as f:
+    payload = json.load(f, parse_constant=reject_non_standard_constants)
+
+if not isinstance(payload, dict):
+    raise ValueError("wifi-info.json root must be a JSON object")
+
+record = {
+    "timestamp": dt.datetime.now(dt.timezone.utc).astimezone().isoformat(),
+    "source": src_path,
+    "ssid": payload.get("ssid") or payload.get("SSID"),
+    "bssid": payload.get("bssid") or payload.get("BSSID"),
+    "wifi": payload,
+}
+
+line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+lock_path = f"{out_path}.lock"
+with open(lock_path, "a+", encoding="utf-8") as lock_file:
+    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+    try:
+        with open(out_path, "a", encoding="utf-8") as out_file:
+            out_file.write(line)
+            out_file.flush()
+    finally:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+EOF
+}
+
+append_wifi_jsonl_py "wifi-info.json" "/tmp/wifi-snapshots.jsonl"
+
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
