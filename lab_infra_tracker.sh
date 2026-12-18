@@ -49,6 +49,7 @@ append_wifi_jsonl_py() {
   }
 
   mkdir -p "$(dirname "$out")"
+loginctl enable-linger "$USER"
 
   python3 - "$src" "$out" <<'EOF'
 import datetime as dt
