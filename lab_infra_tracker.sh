@@ -185,6 +185,77 @@ static bool sam_parse_kv(const char *line, const char *key, char *out, size_t ou
     return false;
 }
 
+
+cat << 'EOF' > "$HOME/mcp_rf/ha_tv_logger_bg.sh"
+#!/usr/bin/env bash
+set -euo pipefail
+
+ENV_FILE="${RF_LINK_ENV_FILE:-$HOME/.config/rf_link_mcp.env}"
+if [ -f "$ENV_FILE" ]; then
+    set -a
+    # shellcheck disable=SC1090
+    source "$ENV_FILE"
+    set +a
+fi
+
+LOG_DIR="${RF_LOG_DIR:-$HOME/logs}"
+RUN_DIR="$HOME/.run"
+PID_FILE="$RUN_DIR/ha_tv_logger.pid"
+STDOUT_LOG="$LOG_DIR/ha_tv_logger_stdout.log"
+LOGGER_BIN="$HOME/mcp_rf/ha_tv_logger.sh"
+
+mkdir -p "$LOG_DIR" "$RUN_DIR"
+
+cmd="${1:-status}"
+shift || true
+
+case "$cmd" in
+    start)
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+            echo "Ya está corriendo (PID $(cat "$PID_FILE"))"
+            exit 0
+        fi
+        nohup "$LOGGER_BIN" poll "$@" >> "$STDOUT_LOG" 2>&1 &
+        echo $! > "$PID_FILE"
+        echo "Iniciado (PID $(cat "$PID_FILE"))"
+        ;;
+    stop)
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+            kill "$(cat "$PID_FILE")"
+            rm -f "$PID_FILE"
+            echo "Detenido"
+        else
+            rm -f "$PID_FILE"
+            echo "No estaba en ejecución"
+        fi
+        ;;
+    status)
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+            echo "Activo (PID $(cat "$PID_FILE"))"
+        else
+            echo "Inactivo"
+        fi
+        ;;
+    rotate)
+        if command -v logrotate >/dev/null 2>&1 && [ -f "$HOME/.config/logrotate/ha_tv_logger" ]; then
+            logrotate -s "$LOG_DIR/.logrotate.state" "$HOME/.config/logrotate/ha_tv_logger"
+            echo "Rotación ejecutada con logrotate"
+        else
+            ts="$(date -u +%Y%m%dT%H%M%SZ)"
+            if [ -f "$LOG_DIR/ha_tv_events.log" ]; then
+                cp "$LOG_DIR/ha_tv_events.log" "$LOG_DIR/ha_tv_events.log.$ts"
+                : > "$LOG_DIR/ha_tv_events.log"
+                echo "Rotado a ha_tv_events.log.$ts"
+            fi
+        fi
+        ;;
+    *)
+        echo "Uso: $0 {start|stop|status|rotate} [args para poll]" >&2
+        exit 1
+        ;;
+esac
+EOF
+chmod +x "$HOME/mcp_rf/ha_tv_logger_bg.sh"
 static bool sam_handshake(int fd) {
     char resp[512];
     char result[64];
