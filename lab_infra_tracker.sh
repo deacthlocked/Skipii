@@ -2523,7 +2523,8 @@ RestartSec=10
 [Install]
 WantedBy=default.target
 EOF
-
+python3 pcap_host_summary.py captura.pcap --top 15
+python3 pcap_host_summary.py captura.pcap --proto udp --port 53 --json dns_summary.json
 systemctl --user daemon-reload
 systemctl --user enable --now ha-tv-logger.service
 
