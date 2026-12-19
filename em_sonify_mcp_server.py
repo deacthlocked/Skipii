@@ -1,4 +1,82 @@
 #!/usr/bin/env python3
+#!/usr/bin/env python3
+"""Emulador simple de panel de enrutamiento y control de tráfico (QoS)."""
+
+from dataclasses import dataclass
+import ipaddress
+import time
+
+
+@dataclass
+class RouteEntry:
+    prefix: ipaddress.IPv4Network
+    next_hop: str
+    iface: str
+    metric: int = 10
+
+
+class TrafficControlPanel:
+    def __init__(self, rate_kbps: int = 1000, burst_kb: int = 64) -> None:
+        self.routes: list[RouteEntry] = []
+        self.rate_bytes_per_sec = rate_kbps * 1000 / 8
+        self.capacity = burst_kb * 1024
+        self.tokens = self.capacity
+        self.last_ts = time.monotonic()
+        self.forwarded = 0
+        self.dropped = 0
+
+    def add_route(self, cidr: str, next_hop: str, iface: str, metric: int = 10) -> None:
+        net = ipaddress.ip_network(cidr, strict=False)
+        self.routes.append(RouteEntry(net, next_hop, iface, metric))
+        self.routes.sort(key=lambda r: (-r.prefix.prefixlen, r.metric))
+
+    def lookup(self, dst_ip: str) -> RouteEntry | None:
+        addr = ipaddress.ip_address(dst_ip)
+        for route in self.routes:
+            if addr in route.prefix:
+                return route
+        return None
+
+    def ingest_packet(self, dst_ip: str, size_bytes: int) -> str:
+        now = time.monotonic()
+        elapsed = max(0.0, now - self.last_ts)
+        self.last_ts = now
+        self.tokens = min(self.capacity, self.tokens + elapsed * self.rate_bytes_per_sec)
+
+        route = self.lookup(dst_ip)
+        if route is None:
+            self.dropped += 1
+            return f"DROP (no route) dst={dst_ip}"
+
+        if size_bytes > self.tokens:
+            self.dropped += 1
+            return f"DROP (policer) dst={dst_ip} via {route.next_hop} ({route.iface})"
+
+        self.tokens -= size_bytes
+        self.forwarded += 1
+        return f"FWD dst={dst_ip} via {route.next_hop} ({route.iface}) bytes={size_bytes}"
+
+    def render_panel(self) -> str:
+        lines = [
+            "=== PANEL DE ENRUTAMIENTO Y CONTROL DE TRÁFICO ===",
+            f"FWD: {self.forwarded} | DROP: {self.dropped} | Tokens: {int(self.tokens)} B",
+            "Rutas (LPM):",
+        ]
+        for r in self.routes:
+            lines.append(f"  {str(r.prefix):<18} -> {r.next_hop:<15} dev {r.iface} metric {r.metric}")
+        return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    panel = TrafficControlPanel(rate_kbps=512, burst_kb=4)
+    panel.add_route("0.0.0.0/0", "192.168.100.1", "eth0", metric=100)
+    panel.add_route("10.20.0.0/16", "10.20.0.1", "tun0", metric=20)
+
+    for dst, sz in [("10.20.5.10", 1200), ("192.168.100.1", 1500), ("172.16.0.1", 5000)]:
+        print(panel.ingest_packet(dst, sz))
+    print()
+    print(panel.render_panel())
+
 import base64
 import json
 import logging
