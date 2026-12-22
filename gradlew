@@ -20,3 +20,4 @@ else
   JAVA_CMD=java
 fi
 exec "$JAVA_CMD" -classpath "$APP_HOME/gradle/wrapper/gradle-wrapper.jar" org.gradle.wrapper.GradleWrapperMain "$@"
+gcc -std=c11 -Wall -Wextra -O2 -pthread sam_stream.c -o sam_stream
