@@ -24,6 +24,9 @@ typedef struct {
 
 jq -e . /tmp/wifi-snapshots.jsonl >/dev/null && wc -l /tmp/wifi-snapshots.jsonl
 jq -c 'select(.wifi.rssi_dbm? < -70) | {timestamp, ssid, rssi: .wifi.rssi_dbm}' /tmp/wifi-snapshots.jsonl
+git add --renormalize .gitattributes gradle/wrapper/gradle-wrapper.jar
+git commit -m "Regenerate official gradle-wrapper.jar"
+git push
 
 typedef struct {
     int stream_fd;
