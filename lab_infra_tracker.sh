@@ -13,6 +13,306 @@
 
 #define SAM_DEFAULT_IP   "127.0.0.1"
 #define SAM_DEFAULT_PORT 7656
+#define _POSIX_C_SOURCE 200809L
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#define SAM_DEFAULT_IP   "127.0.0.1"
+#define SAM_DEFAULT_PORT 7656
+
+typedef struct {
+    char *ip;
+    uint16_t port;
+    char *session_id;
+    char *local_dest_pub; /* Clave pública Base64 del Destination */
+    int ctrl_fd;
+} SamStreamSession;
+
+typedef struct {
+    int stream_fd;
+    char *remote_dest;
+} AcceptedStream;
+
+static int sam_tcp_connect(const char *ip, uint16_t port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    if (inet_pton(AF_INET, ip, &addr.sin_addr) != 1) {
+        close(fd);
+        return -1;
+    }
+
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+static bool send_line(int fd, const char *line) {
+    size_t len = strlen(line);
+    bool needs_nl = (len == 0 || line[len - 1] != '\n');
+    size_t sent = 0;
+
+    while (sent < len) {
+        ssize_t n = send(fd, line + sent, len - sent, 0);
+        if (n <= 0) {
+            return false;
+        }
+        sent += (size_t)n;
+    }
+
+    if (needs_nl) {
+        char nl = '\n';
+        if (send(fd, &nl, 1, 0) != 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static ssize_t read_line(int fd, char *buf, size_t cap) {
+    if (cap < 2) {
+        return -1;
+    }
+    size_t idx = 0;
+    while (idx + 1 < cap) {
+        char ch;
+        ssize_t n = recv(fd, &ch, 1, 0);
+        if (n <= 0) {
+            return -1;
+        }
+        if (ch == '\n') {
+            break;
+        }
+        if (ch != '\r') {
+            buf[idx++] = ch;
+        }
+    }
+    buf[idx] = '\0';
+    return (ssize_t)idx;
+}
+
+static bool sam_parse_kv(const char *line, const char *key, char *out, size_t out_cap) {
+    size_t klen = strlen(key);
+    const char *p = line;
+    while (*p != '\0') {
+        while (*p == ' ') {
+            p++;
+        }
+        if (strncmp(p, key, klen) == 0 && p[klen] == '=') {
+            const char *val_start = p + klen + 1;
+            const char *val_end = strchr(val_start, ' ');
+            size_t vlen = val_end ? (size_t)(val_end - val_start) : strlen(val_start);
+            if (vlen + 1 > out_cap) {
+                return false;
+            }
+            memcpy(out, val_start, vlen);
+            out[vlen] = '\0';
+            return true;
+        }
+        const char *sp = strchr(p, ' ');
+        if (!sp) {
+            break;
+        }
+        p = sp + 1;
+    }
+    return false;
+}
+
+static bool sam_handshake(int fd) {
+    char resp[512];
+    char result[64];
+
+    if (!send_line(fd, "HELLO VERSION MIN=3.1 MAX=3.1")) {
+        return false;
+    }
+    if (read_line(fd, resp, sizeof(resp)) < 0) {
+        return false;
+    }
+    if (strncmp(resp, "HELLO REPLY", 11) != 0) {
+        return false;
+    }
+    return sam_parse_kv(resp, "RESULT", result, sizeof(result)) &&
+           strcmp(result, "OK") == 0;
+}
+
+bool sam_session_create(SamStreamSession *sess,
+                        const char *ip,
+                        uint16_t port,
+                        const char *session_id,
+                        const char *destination_arg) {
+    memset(sess, 0, sizeof(*sess));
+    sess->ctrl_fd = -1;
+
+    int fd = sam_tcp_connect(ip, port);
+    if (fd < 0) {
+        return false;
+    }
+    if (!sam_handshake(fd)) {
+        close(fd);
+        return false;
+    }
+
+    char cmd[4096];
+    int written = snprintf(cmd, sizeof(cmd),
+                           "SESSION CREATE STYLE=STREAM ID=%s DESTINATION=%s",
+                           session_id, destination_arg);
+    if (written < 0 || (size_t)written >= sizeof(cmd) || !send_line(fd, cmd)) {
+        close(fd);
+        return false;
+    }
+
+    char resp[8192];
+    if (read_line(fd, resp, sizeof(resp)) < 0) {
+        close(fd);
+        return false;
+    }
+
+    char result[64];
+    if (strncmp(resp, "SESSION STATUS", 14) != 0 ||
+        !sam_parse_kv(resp, "RESULT", result, sizeof(result)) ||
+        strcmp(result, "OK") != 0) {
+        fprintf(stderr, "SAM SESSION CREATE error: %s\n", resp);
+        close(fd);
+        return false;
+    }
+
+    char dest_buf[4096];
+    if (sam_parse_kv(resp, "DESTINATION", dest_buf, sizeof(dest_buf))) {
+        sess->local_dest_pub = strdup(dest_buf);
+    }
+
+    sess->ip = strdup(ip);
+    sess->port = port;
+    sess->session_id = strdup(session_id);
+    sess->ctrl_fd = fd;
+    return (sess->ip && sess->session_id);
+}
+
+bool sam_stream_accept(SamStreamSession *sess, bool silent, AcceptedStream *out_stream) {
+    memset(out_stream, 0, sizeof(*out_stream));
+    out_stream->stream_fd = -1;
+
+    int fd = sam_tcp_connect(sess->ip, sess->port);
+    if (fd < 0) {
+        return false;
+    }
+    if (!sam_handshake(fd)) {
+        close(fd);
+        return false;
+    }
+
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd), "STREAM ACCEPT ID=%s SILENT=%s",
+             sess->session_id, silent ? "true" : "false");
+    if (!send_line(fd, cmd)) {
+        close(fd);
+        return false;
+    }
+
+    if (!silent) {
+        char remote_buf[4096];
+        ssize_t n = read_line(fd, remote_buf, sizeof(remote_buf));
+        if (n <= 0) {
+            close(fd);
+            return false;
+        }
+        out_stream->remote_dest = strdup(remote_buf);
+    }
+
+    out_stream->stream_fd = fd;
+    return true;
+}
+
+void sam_session_close(SamStreamSession *sess) {
+    if (!sess) {
+        return;
+    }
+    if (sess->ctrl_fd >= 0) {
+        close(sess->ctrl_fd);
+        sess->ctrl_fd = -1;
+    }
+    free(sess->ip);
+    free(sess->session_id);
+    free(sess->local_dest_pub);
+    sess->ip = NULL;
+    sess->session_id = NULL;
+    sess->local_dest_pub = NULL;
+}
+
+static void *client_worker(void *arg) {
+    AcceptedStream *cl = (AcceptedStream *)arg;
+    char buf[1024];
+
+    ssize_t n = recv(cl->stream_fd, buf, sizeof(buf) - 1, 0);
+    if (n > 0) {
+        buf[n] = '\0';
+        printf("[stream entrante] %zu bytes recibidos\n", (size_t)n);
+        const char *ack = "AZORET_I2P_OK\n";
+        send(cl->stream_fd, ack, strlen(ack), 0);
+    }
+
+    close(cl->stream_fd);
+    free(cl->remote_dest);
+    free(cl);
+    return NULL;
+}
+
+int main(void) {
+    SamStreamSession sess;
+    if (!sam_session_create(&sess, SAM_DEFAULT_IP, SAM_DEFAULT_PORT,
+                            "azoret_c11_srv", "TRANSIENT")) {
+        fprintf(stderr, "No se pudo crear la sesión SAM\n");
+        return 1;
+    }
+
+    if (sess.local_dest_pub) {
+        printf("Local Destination (Base64): %s\n", sess.local_dest_pub);
+    }
+    printf("Esperando streams entrantes via STREAM ACCEPT...\n");
+
+    for (int i = 0; i < 3; i++) {
+        AcceptedStream *cl = malloc(sizeof(AcceptedStream));
+        if (!cl) {
+            break;
+        }
+        if (!sam_stream_accept(&sess, false, cl)) {
+            free(cl);
+            fprintf(stderr, "Error o cierre en STREAM ACCEPT\n");
+            break;
+        }
+
+        pthread_t th;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&th, &attr, client_worker, cl) != 0) {
+            close(cl->stream_fd);
+            free(cl->remote_dest);
+            free(cl);
+        }
+        pthread_attr_destroy(&attr);
+    }
+
+    sam_session_close(&sess);
+    return 0;
+}
+
 cat << 'EOF' > ~/em_sonify_mcp.sh
 #!/usr/bin/env bash
 set -euo pipefail
