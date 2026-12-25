@@ -1,0 +1,54 @@
+def collect_environment_metadata(
+    extra: dict | None = None,
+    *,
+    max_affinity_cpus: int = 1,
+    preferred_governor: str = "performance",
+) -> dict:
+    metadata = {
+        "host": {
+            "hostname": socket.gethostname(),
+            "system": platform.system(),
+            "release": platform.release(),
+            "version": platform.version(),
+            "machine": platform.machine(),
+            "processor": platform.processor() or None,
+            "python_version": platform.python_version(),
+            "cpu_count_logical": os.cpu_count(),
+            "pid": os.getpid(),
+        },
+        "affinity": _collect_cpu_affinity(),
+        "cpufreq": _collect_cpu_scaling_info(),
+        "libraries": {
+            "cryptography": _pkg_version("cryptography"),
+            "openssl_runtime": None,
+            "numpy": _pkg_version("numpy"),
+            "scipy": _pkg_version("scipy"),
+        },
+    }
+
+    try:
+        from cryptography.hazmat.bindings._rust import openssl as rust_openssl  # type: ignore
+
+        metadata["libraries"]["openssl_runtime"] = rust_openssl.OPENSSL_VERSION_TEXT
+    except Exception:
+        try:
+            import ssl
+
+            metadata["libraries"]["openssl_runtime"] = ssl.OPENSSL_VERSION
+        except Exception:
+            metadata["libraries"]["openssl_runtime"] = None
+
+    env_warnings = validate_environment_metadata(
+        metadata,
+        max_affinity_cpus=max_affinity_cpus,
+        preferred_governor=preferred_governor,
+    )
+    metadata["warnings"] = [asdict(w) for w in env_warnings]
+    metadata["environment_warnings_present"] = any(
+        w.severity == "warn" for w in env_warnings
+    )
+
+    if extra:
+        metadata["experiment"] = extra
+    return metadata
+su
