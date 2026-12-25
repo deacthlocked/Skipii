@@ -10,7 +10,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
-
+python3 "${HOME}/atoms_struct_control.py" slab.cif slab_vac.extxyz --indices 0,3-5 --vacancies --freeze-symbol Cu --strict
 #define SAM_DEFAULT_IP   "127.0.0.1"
 #define SAM_DEFAULT_PORT 7656
 #define _POSIX_C_SOURCE 200809L
