@@ -2963,3 +2963,14 @@ systemctl --user daemon-reload
 systemctl --user enable --now ha-tv-logger.service
 sha256sum gradle/wrapper/gradle-wrapper.jar
 
+python timing_cli.py --synthetic --out-dir report_out --strict-env
+
+taskset -c 2 python timing_cli.py \
+  --samples capturas_rsa.npz \
+  --pair exp_check:clase_a:clase_b \
+  --pair pad_check:pad_ok:pad_err \
+  --aa-group clase_a \
+  --out-dir report_rsa \
+  --max-affinity-cpus 1 \
+  --strict-env
+
