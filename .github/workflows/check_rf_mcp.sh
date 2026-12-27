@@ -1,6 +1,11 @@
 cat << 'EOF' > "${HOME}/check_rf_mcp.sh"
 #!/usr/bin/env bash
 set -euo pipefail
+set # List keys in an offline SYSTEM or SOFTWARE hive (hivex tools)
+hivexsh /mnt/win11/Windows/System32/config/SYSTEM
+
+set # Dump a hive to text/XML for grep/diffing
+hivexml /mnt/win11/Windows/System32/config/SOFTWARE > /tmp/software.xml
 
 STRICT=0
 for arg in "$@"; do
